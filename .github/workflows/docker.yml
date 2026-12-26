@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   docker-linux:
@@ -68,6 +69,34 @@ jobs:
           docker logs tt-desktop-smoke 2>&1 | grep -q 'app-mainwindow-assigned'
           test "$(docker inspect -f '{{.State.Running}}' tt-desktop-smoke)" = "true"
           docker ps --filter name=tt-desktop-smoke --format '{{.Status}}'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish images to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/traetools"
+          VERSION=$(python3 -c "import json;print(json.load(open('version.json'))['version'])")
+          echo "Publishing $IMAGE version $VERSION"
+
+          docker tag traetools:headless "$IMAGE:headless"
+          docker tag traetools:headless "$IMAGE:headless-$VERSION"
+          docker tag traetools:desktop "$IMAGE:desktop"
+          docker tag traetools:desktop "$IMAGE:desktop-$VERSION"
+          docker tag traetools:desktop "$IMAGE:latest"
+
+          docker push "$IMAGE:headless"
+          docker push "$IMAGE:headless-$VERSION"
+          docker push "$IMAGE:desktop"
+          docker push "$IMAGE:desktop-$VERSION"
+          docker push "$IMAGE:latest"
 
       - name: Docker logs on failure
         if: failure()

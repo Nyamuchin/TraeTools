@@ -17,7 +17,7 @@ services:
     build:
       context: .
       target: desktop
-    image: traetools:desktop
+    image: ${TRAETOOLS_IMAGE:-ghcr.io/nyamuchin/traetools}:desktop
     init: true
     restart: unless-stopped
     ports:
@@ -43,7 +43,7 @@ services:
     build:
       context: .
       target: headless
-    image: traetools:headless
+    image: ${TRAETOOLS_IMAGE:-ghcr.io/nyamuchin/traetools}:headless
     init: true
     restart: unless-stopped
     volumes:
