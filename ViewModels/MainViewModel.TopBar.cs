@@ -13,7 +13,7 @@ namespace TraeTools.ViewModels;
 ///
 /// 下拉列出的是**应用账号**（AppConfig.Accounts，即签到/用量使用的账号），
 /// 选中即把该账号设为「当前生效」（影响仪表盘/签到/用量/云端）。
-/// 与「账号切换」页的 vault 冷切换是两回事：后者备份/恢复 Trae 客户端登录态，
+/// 与「账号切换」页的独立目录冷切换是两回事：后者切换 Trae 客户端登录态，
 /// 仍只在切换页操作，不在此处混用，避免"检测不到登录账号"的错觉。
 /// </summary>
 public partial class MainViewModel
@@ -101,7 +101,7 @@ public partial class MainViewModel
     }
 
     /// <summary>
-    /// 顶栏「切换」按钮：选中即已生效；这里跳到账号切换页（vault 冷切换在那里操作）。
+    /// 顶栏「切换」按钮：选中即已生效；这里跳到账号切换页（独立目录冷切换在那里操作）。
     /// </summary>
     [RelayCommand]
     private Task SwitchToSelectedAccountAsync()

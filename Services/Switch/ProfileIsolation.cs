@@ -7,6 +7,8 @@ namespace TraeSwitch.Services;
 /// 每个账号一份完整客户端数据目录；启动客户端时通过 --user-data-dir 指定该目录。
 /// 切换账号 = 结束进程 + 换目录启动，不再做白名单文件替换，
 /// 因此 machineid / 认证缓存 / Cookie / IndexedDB 等全部天然隔离。
+/// 目录以统一账号的 <c>TraeAccount.Id</c> 为键（不是可改名的显示名），
+/// 改名不会导致档案丢失；旧版按显示名存放的目录由 UnifiedAccountMigration 迁移。
 /// </summary>
 public static class ProfileIsolation
 {
@@ -56,10 +58,13 @@ public static class ProfileIsolation
         catch { /* 联接失败不影响切换，只是该档案暂时看不到共享聊天记录 */ }
     }
 
-    /// <summary>某账号的数据目录（目录内即客户端数据根，直接传 --user-data-dir）。</summary>
-    public static string ProfileDir(string account) => Path.Combine(ProfilesRoot, VaultService.Sanitize(account));
+    /// <summary>某统一账号的数据目录（目录内即客户端数据根，直接传 --user-data-dir）。</summary>
+    public static string ProfileDir(string accountId) => Path.Combine(ProfilesRoot, SanitizeSegment(accountId));
 
-    public static string ManifestPath(string account) => Path.Combine(ProfileDir(account), "profile-manifest.json");
+    /// <summary>旧版以显示名为目录名的路径，仅在升级迁移时读取。</summary>
+    public static string LegacyProfileDir(string legacyAccountName) => Path.Combine(ProfilesRoot, SanitizeSegment(legacyAccountName));
+
+    public static string ManifestPath(string accountId) => Path.Combine(ProfileDir(accountId), "profile-manifest.json");
 
     /// <summary>与登录态无关、且体积大的目录；建档复制时跳过，避免每个账号多占几百 MB。</summary>
     private static readonly string[] ExcludeDirs =
@@ -78,19 +83,19 @@ public static class ProfileIsolation
     /// 不再依赖 manifest —— 新流程是"建空目录 → 用户在客户端登录 → 客户端自己写登录态"，
     /// 登录完成即视为就绪，不需要额外的建档/复制动作。
     /// </summary>
-    public static bool IsReady(string account)
+    public static bool IsReady(string accountId)
     {
-        var dir = ProfileDir(account);
+        var dir = ProfileDir(accountId);
         if (!Directory.Exists(dir)) return false;
         try { return AuthProbe.HasAuthCreds(AuthProbe.StoragePath(dir)) == true; }
         catch { return false; }
     }
 
     /// <summary>目录已建但还没登录（客户端还没写入完整凭据）。</summary>
-    public static bool IsPending(string account)
+    public static bool IsPending(string accountId)
     {
-        var dir = ProfileDir(account);
-        return Directory.Exists(dir) && !IsReady(account);
+        var dir = ProfileDir(accountId);
+        return Directory.Exists(dir) && !IsReady(accountId);
     }
 
     /// <summary>
@@ -98,14 +103,14 @@ public static class ProfileIsolation
     /// 目录是全新的，客户端首次运行时会在其中生成独立的 machineid / aha，
     /// 用户在该窗口登录后，登录态自然落在这个目录里，天然隔离。
     /// </summary>
-    public static void CreateEmptyProfile(string account)
+    public static void CreateEmptyProfile(string accountId)
     {
-        if (string.IsNullOrWhiteSpace(account)) throw new ArgumentException("账号名不能为空", nameof(account));
-        var dir = ProfileDir(account);
+        if (string.IsNullOrWhiteSpace(accountId)) throw new ArgumentException("账号 Id 不能为空", nameof(accountId));
+        var dir = ProfileDir(accountId);
         if (Directory.Exists(dir)) return;
         Directory.CreateDirectory(dir);
-        File.WriteAllText(ManifestPath(account),
-            AppJsonIndented.Serialize(new ProfileManifest(account, DateTime.UtcNow.ToString("o"), 0, "")));
+        File.WriteAllText(ManifestPath(accountId),
+            AppJsonIndented.Serialize(new ProfileManifest(accountId, DateTime.UtcNow.ToString("o"), 0, "")));
         EnsureAiAgentLink(dir);   // 新档案直接挂共享聊天数据
     }
 
@@ -114,12 +119,12 @@ public static class ProfileIsolation
     /// 复制前删除已有档案，语义是"以当前登录态重建该账号档案"。
     /// 返回复制的文件数。
     /// </summary>
-    public static int CreateProfile(string account, string liveRoot)
+    public static int CreateProfile(string accountId, string liveRoot)
     {
-        if (string.IsNullOrWhiteSpace(account)) throw new ArgumentException("账号名不能为空", nameof(account));
+        if (string.IsNullOrWhiteSpace(accountId)) throw new ArgumentException("账号 Id 不能为空", nameof(accountId));
         if (!Directory.Exists(liveRoot)) throw new DirectoryNotFoundException("客户端数据目录不存在：" + liveRoot);
 
-        var dir = ProfileDir(account);
+        var dir = ProfileDir(accountId);
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         Directory.CreateDirectory(dir);
 
@@ -138,21 +143,21 @@ public static class ProfileIsolation
         var lockPath = Path.Combine(dir, "code.lock");
         if (File.Exists(lockPath)) File.Delete(lockPath);
 
-        var manifest = new ProfileManifest(account, DateTime.UtcNow.ToString("o"), count,
+        var manifest = new ProfileManifest(accountId, DateTime.UtcNow.ToString("o"), count,
             Sha256(newId));
-        File.WriteAllText(ManifestPath(account), AppJsonIndented.Serialize(manifest));
+        File.WriteAllText(ManifestPath(accountId), AppJsonIndented.Serialize(manifest));
         EnsureAiAgentLink(dir);   // 复制流程排除了 ModularData（大目录），这里挂共享聊天数据
         return count;
     }
 
     /// <summary>生成启动参数。Windows 直接传给 exe；macOS 需 open -a --args。</summary>
-    public static string BuildLaunchArgument(string account)
-        => "--user-data-dir=\"" + ProfileDir(account) + "\"";
+    public static string BuildLaunchArgument(string accountId)
+        => "--user-data-dir=\"" + ProfileDir(accountId) + "\"";
 
     /// <summary>只读读取档案信息（用于界面展示）；无档案返回 null。</summary>
-    public static (DateTime? CreatedLocal, int Files)? GetInfo(string account)
+    public static (DateTime? CreatedLocal, int Files)? GetInfo(string accountId)
     {
-        var path = ManifestPath(account);
+        var path = ManifestPath(accountId);
         if (!File.Exists(path)) return null;
         try
         {
@@ -167,10 +172,19 @@ public static class ProfileIsolation
     }
 
     /// <summary>删除某账号的独立数据目录（用户主动删除账号时调用）。</summary>
-    public static void DeleteProfile(string account)
+    public static void DeleteProfile(string accountId)
     {
-        var dir = ProfileDir(account);
+        var dir = ProfileDir(accountId);
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+    }
+
+    /// <summary>账号 Id/显示名 → 安全的单级目录名。只做文件系统转义，不参与身份识别。</summary>
+    private static string SanitizeSegment(string accountKey)
+    {
+        if (string.IsNullOrWhiteSpace(accountKey)) return "untitled";
+        var bad = Path.GetInvalidFileNameChars();
+        var name = new string(accountKey.Select(c => bad.Contains(c) ? '_' : c).ToArray());
+        return string.IsNullOrWhiteSpace(name) || name == "." || name == ".." ? "untitled" : name;
     }
 
     private static void CopyTree(string src, string dst, ref int count)

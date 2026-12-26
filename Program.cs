@@ -75,6 +75,11 @@ sealed class Program
             Environment.Exit(TraeTools.Services.HeadlessRunner.RunSelftest());
             return;
         }
+        if (Array.Exists(args, a => a == "--unified-account-selftest"))
+        {
+            Environment.Exit(TraeTools.Services.Accounts.UnifiedAccountMigration.RunSelftest());
+            return;
+        }
         // 无头命令（Docker/Linux 服务器用）：不初始化 Avalonia，不依赖 X11。
         if (TraeTools.Services.HeadlessRunner.IsHeadlessCommand(args))
         {
@@ -790,7 +795,7 @@ sealed class Program
 
     /// <summary>
     /// 切换模块的相对路径解析自检。
-    /// 白名单以反斜杠作比较键（已固化进 vault，改不得），但反斜杠在 macOS 上是合法
+    /// 白名单以反斜杠作比较键（已固化进旧版 settings.json，改不得），但反斜杠在 macOS 上是合法
     /// 文件名而不是分隔符 —— 解析错了不会报错，只会「切换报成功但一个文件都没动」，
     /// 或者把不存在的边车当成有效备份。这是唯一能在无客户端环境下自动验证的一环。
     /// </summary>

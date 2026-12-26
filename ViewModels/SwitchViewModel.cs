@@ -4,17 +4,20 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TraeCheckin;
 using TraeSwitch.Services;
 using TraeTools.Models;
 using TraeTools.Views;
 
 namespace TraeTools.ViewModels;
 
+/// <summary>
+/// 账号切换页：账号列表直接读取统一账号 AppConfig.Accounts（与每日签到同一份数据）；
+/// 切换档案目录按 TraeAccount.Id 关联，不在本页维护第二份账号列表。
+/// </summary>
 public partial class SwitchViewModel : ViewModelBase
 {
     [ObservableProperty]
@@ -26,8 +29,9 @@ public partial class SwitchViewModel : ViewModelBase
     [ObservableProperty]
     private int _carrierCount;
 
+    /// <summary>各账号独立客户端数据目录的根（<c>switch/profiles</c>）。</summary>
     [ObservableProperty]
-    private string _vaultPath = "";
+    private string _profilesPath = "";
 
     [ObservableProperty]
     private string _logText = "[守护进程] 已就绪";
@@ -40,8 +44,8 @@ public partial class SwitchViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isSwitching;
 
-    /// <summary>手动切换与自动快照保鲜共用，禁止切换中途写回 vault。</summary>
-    private readonly SemaphoreSlim _vaultGate = new(1, 1);
+    /// <summary>切换与登录建档共用，防止两个流程同时操作客户端或档案。</summary>
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
 
     public ObservableCollection<AccountInfo> Accounts { get; } = new();
     public ObservableCollection<SwitchStep> Steps { get; } = new();
@@ -195,18 +199,20 @@ public partial class SwitchViewModel : ViewModelBase
         AppendLog(log);
     }
 
-    /// <summary>加载账号列表：优先读取 TraeSwitch settings.json 真实账号，逐账号容错。</summary>
+    /// <summary>
+    /// 加载统一账号列表：唯一数据源是 AppConfig.Accounts（与每日签到页面同一份）。
+    /// 切换档案状态（已就绪/待登录/未创建）是账号 Id 对应目录的派生视图，不再单独存一份账号名列表。
+    /// </summary>
     private void LoadAccounts()
     {
         var settings = MainViewModel.SwitchSettings;
-        var vault = MainViewModel.Vault;
+        var cfg = MainViewModel.AppConfig;
+        var keepSelectedId = SelectedAccount?.Id;
+        ProfilesPath = ProfileIsolation.ProfilesRoot;
 
-        // 新流程的"数据目录"= 各账号独立数据目录的根，不是旧 vault。
-        VaultPath = ProfileIsolation.ProfilesRoot;
-
-        if (settings == null)
+        if (settings == null || cfg == null)
         {
-            AddMockAccounts("TraeSwitch 服务未初始化");
+            SetEmptyState("账号服务未初始化");
             return;
         }
 
@@ -218,14 +224,13 @@ public partial class SwitchViewModel : ViewModelBase
         ClientExePath = exe;
         CarrierCount = settings.Data.Fingerprint.Count;
 
-        var accountNames = settings.Data.Accounts;
-        if (accountNames == null || accountNames.Count == 0)
+        Accounts.Clear();
+        if (cfg.Accounts.Count == 0)
         {
-            AddMockAccounts("尚未建档任何账号");
+            SetEmptyState("还没有账号");
             return;
         }
 
-        Accounts.Clear();
         var colors = new[] { "#3B82F6", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899" };
         int idx = 0;
 
@@ -234,35 +239,23 @@ public partial class SwitchViewModel : ViewModelBase
         try { liveIdentity = AuthProbe.IdentityHash(AuthProbe.StoragePath(settings.Data.RootDir)); }
         catch { /* 读不到就全部按"已建档"展示，不标当前 */ }
 
-        // 手机号索引：切换页账号名（建档名）→ 脱敏手机号（#14）。
-        // 与设置页账号管理同源（TraeAccount.MobileMasked），按备注名/平台昵称忽略大小写匹配。
-        var mobileByAccount = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var appAccounts = MainViewModel.AppConfig?.Accounts;
-        if (appAccounts != null)
-        {
-            foreach (var ta in appAccounts)
-            {
-                if (string.IsNullOrWhiteSpace(ta.MobileMasked)) continue;
-                if (!string.IsNullOrWhiteSpace(ta.Name)) mobileByAccount.TryAdd(ta.Name, ta.MobileMasked);
-                if (!string.IsNullOrWhiteSpace(ta.ScreenName)) mobileByAccount.TryAdd(ta.ScreenName, ta.MobileMasked);
-            }
-        }
-
-        foreach (var acc in accountNames)
+        foreach (var acc in cfg.Accounts)
         {
             idx++;
             try
             {
-                var info = ProfileIsolation.GetInfo(acc);
-                bool ready = ProfileIsolation.IsReady(acc);
-                bool pending = ProfileIsolation.IsPending(acc);
+                var accountId = acc.Id;
+                var name = DisplayName(acc);
+                var info = ProfileIsolation.GetInfo(accountId);
+                bool ready = ProfileIsolation.IsReady(accountId);
+                bool pending = ProfileIsolation.IsPending(accountId);
 
                 bool isCurrent = false;
                 if (ready && liveIdentity != null)
                 {
                     try
                     {
-                        var p = AuthProbe.IdentityHash(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(acc)));
+                        var p = AuthProbe.IdentityHash(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(accountId)));
                         isCurrent = p != null && string.Equals(p, liveIdentity, StringComparison.OrdinalIgnoreCase);
                     }
                     catch { /* 档案读不到按非当前处理 */ }
@@ -270,63 +263,69 @@ public partial class SwitchViewModel : ViewModelBase
 
                 string status;
                 string statusType;
-                if (isCurrent)
-                {
-                    status = "当前 ✓";
-                    statusType = "ok";
-                }
-                else if (ready)
-                {
-                    status = "已就绪";
-                    statusType = "info";
-                }
-                else if (pending)
-                {
-                    status = "待登录";
-                    statusType = "warn";
-                }
-                else
-                {
-                    status = "未创建";
-                    statusType = "warn";
-                }
+                if (isCurrent) { status = "当前 ✓"; statusType = "ok"; }
+                else if (ready) { status = "已就绪"; statusType = "info"; }
+                else if (pending) { status = "待登录"; statusType = "warn"; }
+                else { status = "未创建"; statusType = "warn"; }
 
                 Accounts.Add(new AccountInfo
                 {
-                    Name = acc,
-                    Initial = acc.Length > 0 ? acc[0].ToString() : "?",
+                    Id = accountId,
+                    Name = name,
+                    Initial = name.Length > 0 ? name[0].ToString() : "?",
                     Color = colors[(idx - 1) % colors.Length],
                     Status = status,
                     StatusType = statusType,
-                    MobileText = mobileByAccount.TryGetValue(acc, out var m) ? m : "",
+                    MobileText = acc.MobileMasked ?? "",
                     CreatedAt = info?.CreatedLocal?.ToString("yyyy-MM-dd HH:mm") ?? (pending ? "待登录" : "未创建"),
                     Carriers = info?.Files ?? 0,
                     Similarity = isCurrent ? "100%" : (ready ? "独立" : "—"),
-                    IsCurrent = isCurrent
+                    IsCurrent = isCurrent,
+                    IsStudent = acc.IsStudent
                 });
             }
             catch (Exception ex)
             {
-                LogText += $"\n[{DateTime.Now:HH:mm:ss}] 加载账号「{acc}」失败：{ex.Message}";
+                AppendLog($"加载账号「{DisplayName(acc)}」失败：{ex.Message}");
             }
         }
 
         if (Accounts.Count == 0)
         {
-            AddMockAccounts("账号数据读取失败");
+            SetEmptyState("统一账号数据读取失败");
             return;
         }
 
         AccountCountText = $"{Accounts.Count} 个账号";
-        LogText = $"[{DateTime.Now:HH:mm:ss}] 已加载 {Accounts.Count} 个账号\n"
-                + "新账号：点「新建账号」→ 在弹出的 Trae 窗口登录 → 状态变「已就绪」后即可一键切换";
+        SelectedAccount = Accounts.FirstOrDefault(a => a.Id == keepSelectedId)
+                          ?? Accounts.FirstOrDefault(a => a.Id == cfg.ActiveAccountId)
+                          ?? Accounts.FirstOrDefault();
+        LogText = $"[{DateTime.Now:HH:mm:ss}] 已加载 {Accounts.Count} 个统一账号（与每日签到共用）\n"
+                + "添加账号：到「设置 → 账号管理」→「+ 添加」；为账号建立切换档案：选中后点「登录 / 建档」";
     }
 
-    private void AddMockAccounts(string reason)
+    /// <summary>统一账号的显示名：优先 Name，其次平台昵称/备注，最后用 Id 兜底。</summary>
+    public static string DisplayName(TraeAccount acc)
+    {
+        var value = !string.IsNullOrWhiteSpace(acc.Name) ? acc.Name
+                  : !string.IsNullOrWhiteSpace(acc.ScreenName) ? acc.ScreenName
+                  : !string.IsNullOrWhiteSpace(acc.Remark) ? acc.Remark
+                  : "";
+        value = value!.Trim();
+        if (value.Length > 0) return value;
+        return "账号 " + (acc.Id.Length > 6 ? acc.Id[..6] : acc.Id);
+    }
+
+    private void SetEmptyState(string reason)
     {
         Accounts.Clear();
-        LogText = $"[{DateTime.Now:HH:mm:ss}] {reason}\n请先在 TraeSwitch 或本页「建档」中备份账号登录态";
+        SelectedAccount = null;
+        AccountCountText = "0 个账号";
+        LogText = $"[{DateTime.Now:HH:mm:ss}] {reason}\n请先到「设置 → 账号管理」添加账号；切换与本页共用同一份用户数据";
     }
+
+    /// <summary>外部（导航/其它页面增删账号）触发的列表刷新；保留当前选中项。</summary>
+    public void Reload() => LoadAccounts();
 
     private void AppendLog(string line)
     {
@@ -367,13 +366,13 @@ public partial class SwitchViewModel : ViewModelBase
         }
     }
 
-    /// <summary>打开 TraeTools 数据根目录（config.json / data / logs / vault 都在这里）。</summary>
+    /// <summary>打开 TraeTools 数据根目录（config.json / data / logs / switch 都在这里）。</summary>
     [RelayCommand]
     private void OpenDataDir() => OpenFolder(TraeTools.Services.DataPaths.Root, "数据目录");
 
-    /// <summary>打开登录态备份 vault 目录。</summary>
+    /// <summary>打开切换独立档案目录（switch/profiles，每个统一账号一个 Id 目录）。</summary>
     [RelayCommand]
-    private void OpenVaultDir() => OpenFolder(TraeTools.Services.DataPaths.VaultDir, "vault 目录");
+    private void OpenProfilesDir() => OpenFolder(ProfileIsolation.ProfilesRoot, "切换档案目录");
 
     /// <summary>打开当前探测到的客户端程序所在目录。</summary>
     [RelayCommand]
@@ -391,47 +390,8 @@ public partial class SwitchViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// 从签到配置导入账号名称到切换列表。只补名称，不复制凭证；
-    /// 导入的账号仍需逐账号「建档」后才能切换。
-    /// </summary>
-    [RelayCommand]
-    private void ImportFromCheckinAccounts()
-    {
-        var settings = MainViewModel.SwitchSettings;
-        var cfg = MainViewModel.AppConfig;
-        if (settings == null || cfg == null)
-        {
-            AppendLog("导入失败：签到配置或切换配置未初始化");
-            return;
-        }
-
-        var existing = new HashSet<string>(settings.Data.Accounts, StringComparer.OrdinalIgnoreCase);
-        var imported = new List<string>();
-        foreach (var acc in cfg.Accounts)
-        {
-            var name = (acc.Name ?? acc.ScreenName ?? "").Trim();
-            if (name.Length == 0 || !existing.Add(name)) continue;
-            settings.Data.Accounts.Add(name);
-            imported.Add(name);
-        }
-
-        if (imported.Count == 0)
-        {
-            AppendLog("没有需要导入的账号名称（可能已全部存在）");
-            return;
-        }
-
-        try { settings.Save(); }
-        catch (Exception ex) { AppendLog("导入账号名称后保存失败：" + ex.Message); }
-
-        LoadAccounts();
-        AppendLog($"已从签到账号导入 {imported.Count} 个名称到切换列表；这些账号仍需先在客户端登录并「建档」后才能切换");
-    }
-
-    /// <summary>
-    /// 一键冷切换（真实执行）：复用 TraeSwitch SwitcherService 编排——
-    /// 结束客户端 → 快照回滚区 → 写回目标账号 vault → 拉起客户端 → 守护判定。
-    /// 失败（RolledBack）时服务内部已自动回滚并重启；NeedsConfirm 需要人工确认。
+    /// 一键冷切换：结束客户端 → 用目标统一账号 Id 对应的独立数据目录启动 → 守护判定。
+    /// 失败（RolledBack）时服务内部已自动恢复默认目录并重启；NeedsConfirm 需要人工确认。
     /// </summary>
     [RelayCommand]
     private async Task SwitchAccount()
@@ -439,46 +399,47 @@ public partial class SwitchViewModel : ViewModelBase
         if (IsSwitching) { AppendLog("已在切换中，请等待完成"); return; }
         if (SelectedAccount == null) { AppendLog("请先选择目标账号"); return; }
 
-        var settings = MainViewModel.SwitchSettings;
-        var vault = MainViewModel.Vault;
+        var cfg = MainViewModel.AppConfig;
+        var selected = cfg?.Accounts.FirstOrDefault(a => a.Id == SelectedAccount.Id);
         var client = BuildClient();
-        if (settings == null || vault == null || client == null)
+        if (cfg == null || selected == null || client == null)
         {
             AppendLog("切换服务未初始化（TraeSwitch 配置缺失）");
             return;
         }
-        if (!ProfileIsolation.IsReady(SelectedAccount.Name))
+        var accountId = selected.Id;
+        var name = DisplayName(selected);
+        if (!ProfileIsolation.IsReady(accountId))
         {
-            AppendLog(ProfileIsolation.IsPending(SelectedAccount.Name)
-                ? $"「{SelectedAccount.Name}」还没登录。点「新建账号」会为它打开专用窗口，登录完成后即可切换"
-                : $"「{SelectedAccount.Name}」还没创建独立目录。点「新建账号」创建并在窗口中登录");
+            AppendLog(ProfileIsolation.IsPending(accountId)
+                ? $"「{name}」还没登录。选中它后点「登录 / 建档」会打开专用窗口，登录完成后即可切换"
+                : $"「{name}」还没创建切换档案。选中它后点「登录 / 建档」创建并在窗口中登录");
             return;
         }
         // 档案里只有 usertag、没有 token（icube.cloudide）= 建档时客户端其实没登录完整，
         // 切过去必然显示未登录。必须在切换前拦下，而不是切完才发现。
-        if (AuthProbe.HasAuthCreds(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(SelectedAccount.Name))) != true)
+        if (AuthProbe.HasAuthCreds(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(accountId))) != true)
         {
-            AppendLog($"「{SelectedAccount.Name}」档案缺少登录凭据（建档时可能未登录完整），已阻止切换。"
-                      + "请先在 Trae 登录该账号，再点「建档」重建档案。");
+            AppendLog($"「{name}」档案缺少登录凭据（建档时可能未登录完整），已阻止切换。"
+                      + "请先点「登录 / 建档」在 Trae 登录该账号。");
             return;
         }
 
-        await _vaultGate.WaitAsync();
+        await _switchGate.WaitAsync();
         IsSwitching = true;
         ResetSteps();
         TraeSwitch.Services.SwitchOutcome? outcome = null;
         try
         {
-            var name = SelectedAccount.Name;
-            var profileDir = ProfileIsolation.ProfileDir(name);
-            var sw = new SwitcherService(settings.Data.RootDir, vault, client);
+            var profileDir = ProfileIsolation.ProfileDir(accountId);
+            var sw = new SwitcherService(client);
             AppendLog($"开始切换至 {name}（独立目录：{profileDir}）");
             AppendLog("正在结束客户端…");
             Steps[0].Status = "progress";
             await Task.Delay(150);
             Steps[0].Status = "ok"; Steps[1].Status = "ok"; Steps[2].Status = "ok"; Steps[3].Status = "progress";
 
-            outcome = await sw.SwitchToProfileAsync(name, profileDir,
+            outcome = await sw.SwitchToProfileAsync(accountId, profileDir,
                 progress: elapsed =>
                 {
                     int sec = (int)elapsed.TotalSeconds;
@@ -493,12 +454,12 @@ public partial class SwitchViewModel : ViewModelBase
                 case SwitchOutcomeKind.Active:
                     Steps[4].Status = "ok";
                     AppendLog($"切换成功：已进入 {name}（{outcome.Detail}）");
-                    SyncActiveAccount(name);
+                    SyncActiveAccount(accountId);
                     break;
                 case SwitchOutcomeKind.RolledBack:
                     Steps[4].Status = "warn";
                     AppendLog($"切换失败（{outcome.Detail}），已恢复默认目录并重启客户端");
-                    AppendLog("处理：请在该账号的独立目录里重新登录一次，然后点「建档」更新档案");
+                    AppendLog("处理：请点「登录 / 建档」在该账号的独立目录里重新登录一次");
                     break;
                 case SwitchOutcomeKind.NeedsConfirm:
                     Steps[4].Status = "warn";
@@ -516,34 +477,27 @@ public partial class SwitchViewModel : ViewModelBase
         }
         finally
         {
-            // 仅已在本次流程内完结（成功 或 已自动回滚）才清理快照目录；
-            // NeedsConfirm 仍需保留待用户人工"校验/回滚"，否则快照没了会无法恢复旧会话。
-            if (outcome is { RollbackDir: { } dir }
-                && outcome.Kind is SwitchOutcomeKind.Active or SwitchOutcomeKind.RolledBack)
-            {
-                try { Directory.Delete(dir, recursive: true); } catch { /* 忽略清理失败 */ }
-            }
             IsSwitching = false;
-            _vaultGate.Release();
+            _switchGate.Release();
         }
     }
 
-    /// <summary>切换成功（Active）后，把 TraeCheckin 的激活账号同步为目标账号，并刷新账号列表，保证仪表盘/签到页与当前客户端账号一致。</summary>
-    private void SyncActiveAccount(string name)
+    /// <summary>切换成功（Active）后，把统一账号的激活 Id 同步为目标账号，保证仪表盘/签到页与当前客户端账号一致。</summary>
+    private void SyncActiveAccount(string accountId)
     {
         try
         {
             var cfg = MainViewModel.AppConfig;
-            var acc = cfg?.Accounts.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+            var acc = cfg?.Accounts.FirstOrDefault(a => a.Id == accountId);
             if (cfg == null || acc == null)
             {
-                AppendLog($"同步激活账号失败：未在本地配置中找到「{name}」");
+                AppendLog($"同步激活账号失败：未在统一账号中找到 {accountId}");
                 return;
             }
             if (cfg.ActiveAccountId == acc.Id) { LoadAccounts(); return; }
             cfg.ActiveAccountId = acc.Id;
             try { cfg.Save(); } catch { /* 保存失败不阻断切换 */ }
-            AppendLog($"已同步激活账号为「{name}」");
+            AppendLog($"已同步激活账号为「{DisplayName(acc)}」");
             MainViewModel.NotifyActiveAccountChanged();
         }
         catch (Exception ex) { AppendLog($"同步激活账号异常：{ex.Message}"); }
@@ -555,63 +509,34 @@ public partial class SwitchViewModel : ViewModelBase
         if (SelectedAccount == null) { AppendLog("请先选择账号"); return; }
         try
         {
-            var name = SelectedAccount.Name;
-            if (!ProfileIsolation.IsReady(name))
+            var cfg = MainViewModel.AppConfig;
+            var account = cfg?.Accounts.FirstOrDefault(a => a.Id == SelectedAccount.Id);
+            if (cfg == null || account == null) { AppendLog("校验失败：统一账号不存在"); return; }
+            var accountId = account.Id;
+            var name = DisplayName(account);
+            if (!ProfileIsolation.IsReady(accountId))
             {
                 AppendLog($"校验 {name}：无独立数据目录（未建档）");
                 return;
             }
-            var id = AuthProbe.IdentityHash(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(name)));
-            var midHash = MachineIdHash(name);
-            var settings2 = MainViewModel.SwitchSettings;
+            var id = AuthProbe.IdentityHash(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(accountId)));
+            var midHash = MachineIdHash(accountId);
             int duplicates = 0;
-            if (settings2 != null && midHash != null)
-                duplicates = settings2.Data.Accounts.Count(a =>
-                    !string.Equals(a, name, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(MachineIdHash(a), midHash, StringComparison.OrdinalIgnoreCase));
+            if (midHash != null)
+                duplicates = cfg.Accounts.Count(a =>
+                    a.Id != accountId
+                    && string.Equals(MachineIdHash(a.Id), midHash, StringComparison.OrdinalIgnoreCase));
             AppendLog($"校验 {name}：身份标识 {(id == null ? "缺失" : "有效")}，设备指纹 {(midHash?[..10] ?? "缺失")}，重复指纹 {duplicates} 个");
         }
         catch (Exception ex) { AppendLog("校验异常：" + ex.Message); }
     }
 
-    /// <summary>轻量模态消息框（纯代码构造，避免为一个提示新建 axaml）。</summary>
-    private static async Task MessageBoxShow(Window owner, string title, string message)
-    {
-        try
-        {
-            var btn = new Avalonia.Controls.Button { Content = "知道了", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Width = 90 };
-            var dlg = new Avalonia.Controls.Window
-            {
-                Title = title,
-                Width = 460,
-                SizeToContent = Avalonia.Controls.SizeToContent.Height,
-                WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.CenterOwner,
-                Content = new Avalonia.Controls.StackPanel
-                {
-                    Margin = new Avalonia.Thickness(20),
-                    Spacing = 16,
-                    Children =
-                    {
-                        new Avalonia.Controls.TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                        btn,
-                    }
-                }
-            };
-            btn.Click += (_, _) => dlg.Close();
-            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
-                await dlg.ShowDialog(owner);
-            else
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => dlg.ShowDialog(owner));
-        }
-        catch { /* 弹窗失败不影响阻断（下面仍会写日志并返回） */ }
-    }
-
     /// <summary>只读取某账号独立目录的 machineid 哈希；无档案/读失败返回 null。</summary>
-    private static string? MachineIdHash(string account)
+    private static string? MachineIdHash(string accountId)
     {
         try
         {
-            var path = Path.Combine(ProfileIsolation.ProfileDir(account), "machineid");
+            var path = Path.Combine(ProfileIsolation.ProfileDir(accountId), "machineid");
             if (!File.Exists(path)) return null;
             var bytes = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path));
             return Convert.ToHexString(bytes).ToLowerInvariant();
@@ -620,213 +545,93 @@ public partial class SwitchViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void DeleteAccount()
+    private async Task DeleteAccount()
     {
         if (SelectedAccount == null) { AppendLog("请先选择账号"); return; }
+        var cfg = MainViewModel.AppConfig;
+        var selected = cfg?.Accounts.FirstOrDefault(a => a.Id == SelectedAccount.Id);
+        if (cfg == null || selected == null) { AppendLog("删除失败：统一账号不存在"); return; }
+        var name = DisplayName(selected);
+
+        // 统一账号后删除是全局操作（签到凭据与切换档案共用同一账号），比旧版更需确认。
+        var owner = UiHost.MainWindow;
+        if (owner != null)
+        {
+            var dlg = new PromptWindow("删除统一账号",
+                $"将从统一账号中删除「{name}」（每日签到与账号切换共用此账号）。\n\n"
+                + "该账号的签到凭据和切换独立数据目录会被一并清除；历史签到/用量记录保留。\n\n确定删除？",
+                "删除账号", "取消");
+            if (!await dlg.ShowDialog<bool>(owner)) { AppendLog("已取消删除"); return; }
+        }
         try
         {
-            var settings = MainViewModel.SwitchSettings;
-            if (settings != null)
+            var store = new AccountStore(cfg);
+            if (store.Remove(selected.Id))
             {
-                var name = SelectedAccount.Name;
-                settings.Data.Accounts.Remove(name);
-                settings.Save();
-                ProfileIsolation.DeleteProfile(name);
-                AppendLog($"已移除「{name}」并删除其独立数据目录");
+                cfg.Save();
+                AppendLog($"已删除统一账号「{name}」及其切换独立数据目录");
+                MainViewModel.NotifyActiveAccountChanged();
                 LoadAccounts();
             }
-            else { AppendLog("删除失败：设置服务未初始化"); }
+            else AppendLog("删除失败：账号不存在");
         }
         catch (Exception ex) { AppendLog("删除失败：" + ex.Message); }
     }
 
     /// <summary>
-    /// 新建账号并直接进入登录：建空目录 → 用该目录启动 Trae → 用户登录后登录态写进该目录。
-    /// 不再需要"先在默认目录登录、再复制建档"两步，也就不会把 A 的登录态存成 B。
+    /// 为选中的统一账号建立切换档案并登录：建空目录 → 用该目录启动 Trae → 登录态写进该目录。
+    /// 账号必须先在「设置 → 账号管理」里存在（不再在切换页另建一份账号数据）。
     /// </summary>
     [RelayCommand]
     private async Task NewAccountAndLogin()
     {
         var settings = MainViewModel.SwitchSettings;
+        var cfg = MainViewModel.AppConfig;
         var client = BuildClient();
-        if (settings == null || client == null)
+        if (settings == null || cfg == null || client == null)
         {
             AppendLog("切换服务未初始化（TraeSwitch 配置缺失）");
             return;
         }
-
-        var owner = UiHost.MainWindow;
-        var dlg = new InputWindow(
-            "新建账号",
-            "输入账号名称（如「主号 / 小号」）。确定后会打开一个专用 Trae 窗口，请在该窗口登录这个账号；"
-            + "登录完成后本页状态会自动变为「已就绪」。",
-            "如：主号 / 小号", "");
-        string? input = owner != null ? await dlg.ShowDialog<string>(owner) : null;
-        if (string.IsNullOrWhiteSpace(input)) { AppendLog("已取消新建账号"); return; }
-
-        var name = input.Trim();
-        if (settings.Data.Accounts.Contains(name, StringComparer.OrdinalIgnoreCase))
+        if (SelectedAccount == null)
         {
-            AppendLog($"账号「{name}」已存在。如需重新登录，选中它后点「切换至此」，在窗口里登录即可");
+            AppendLog("请先选择账号；添加新账号请到「设置 → 账号管理 → + 添加」");
+            return;
+        }
+        var account = cfg.Accounts.FirstOrDefault(a => a.Id == SelectedAccount.Id);
+        if (account == null)
+        {
+            AppendLog("账号不存在，请刷新列表后重试");
+            return;
+        }
+        var accountId = account.Id;
+        var name = DisplayName(account);
+        if (ProfileIsolation.IsReady(accountId))
+        {
+            AppendLog($"「{name}」的切换档案已就绪。如需重新登录，可直接点「切换至此」后在 Trae 窗口里登录");
             return;
         }
 
-        await _vaultGate.WaitAsync();
+        await _switchGate.WaitAsync();
         IsSwitching = true;
         try
         {
-            settings.Data.Accounts.Add(name);
-            settings.Save();
-            ProfileIsolation.CreateEmptyProfile(name);
-            AppendLog($"已为「{name}」创建独立数据目录，正在打开专用 Trae 窗口…");
+            if (!ProfileIsolation.IsPending(accountId))
+            {
+                ProfileIsolation.CreateEmptyProfile(accountId);
+                AppendLog($"已为「{name}」创建独立数据目录：{ProfileIsolation.ProfileDir(accountId)}");
+            }
+            AppendLog($"正在打开「{name}」的专用 Trae 窗口…");
 
             await Task.Run(() => client.KillAll());
             await Task.Delay(400);
-            client.Launch(ProfileIsolation.ProfileDir(name));
+            client.Launch(ProfileIsolation.ProfileDir(accountId));
 
             AppendLog($"请在弹出的 Trae 窗口登录「{name}」。该目录已与设备指纹隔离，登录态只属于这个账号。");
             LoadAccounts();
         }
-        catch (Exception ex) { AppendLog("新建账号失败：" + ex.Message); }
-        finally { IsSwitching = false; _vaultGate.Release(); }
-    }
-
-    [RelayCommand]
-    private async Task CreateProfile()
-    {
-        EnsureFingerprint();   // 建档前先确保指纹存在，否则只会备份出一个空壳 meta
-        var settings = MainViewModel.SwitchSettings;
-        var vault = MainViewModel.Vault;
-        if (vault == null || settings == null) { AppendLog("建档失败：服务未初始化"); return; }
-
-        // 识别当前 live 属于哪个已建档账号：用 storage.json 里 usertag 加密 blob 的
-        // SHA-256 比对各档案（同一账号跨目录稳定，且不依赖明文 JWT——实测 JWT 是加密的读不到）。
-        // 这是"把 A 的登录态存成 B 的档案"的唯一可靠防线。
-        string detectedName = "";
-        string? liveId = null;
-        try { liveId = AuthProbe.ProfileIdentityHash(settings.Data.RootDir); }
-        catch { /* 读不到则无法识别，靠下面的兜底提示 */ }
-
-        if (liveId != null)
-        {
-            foreach (var acc in settings.Data.Accounts)
-            {
-                if (!ProfileIsolation.IsReady(acc)) continue;
-                try
-                {
-                    var hid = AuthProbe.ProfileIdentityHash(ProfileIsolation.ProfileDir(acc));
-                    if (hid != null && string.Equals(hid, liveId, StringComparison.OrdinalIgnoreCase))
-                    { detectedName = acc; break; }
-                }
-                catch { /* 单账户读失败继续 */ }
-            }
-        }
-
-        // 修复：账号列表已删空时，建档不再卡死——改为弹窗输入新账号名直接建档
-        string account = SelectedAccount?.Name ?? "";
-        if (!string.IsNullOrEmpty(account) && !string.IsNullOrEmpty(detectedName)
-            && !string.Equals(account, detectedName, StringComparison.OrdinalIgnoreCase))
-        {
-            var owner0 = UiHost.MainWindow;
-            var msg = $"当前 Trae 客户端登录的是「{detectedName}」，而不是你选中的「{account}」。\n\n"
-                    + $"继续建档会把「{detectedName}」的登录态存进「{account}」档案，之后切换到「{account}」实际进入的仍是「{detectedName}」。\n\n"
-                    + "正确做法：先在 Trae 里登录「{account}」，再回来建档；或选中「" + detectedName + "」重新建档。";
-            if (owner0 != null)
-                await MessageBoxShow(owner0, "建档已阻断", msg);
-            AppendLog($"建档已阻断：当前登录「{detectedName}」≠ 选中「{account}」");
-            return;
-        }
-        if (string.IsNullOrEmpty(account))
-        {
-            // 无选中账号时弹窗输入：把识别到的账号名作为默认值，避免用户手输错名
-            string suggested = detectedName;
-            if (!string.IsNullOrEmpty(suggested))
-                AppendLog($"检测到当前客户端登录：{suggested}（按此名建档即可）");
-            else if (liveId != null)
-                AppendLog("当前客户端已登录，但该账号尚未建档；请为这份登录态命名");
-            else
-                AppendLog("未检测到客户端登录态：请先在 Trae 客户端登录后再建档，或手动输入名称");
-
-            var owner = UiHost.MainWindow;
-            var dlg = new InputWindow(
-                "建档新账号",
-                "请为当前登录的 Trae 客户输入一个账号名称（用于区分多个账号的登录态备份，如「主号 / 小号」）。已删除的账号如需恢复，用原来的名称即可。",
-                "如：主号 / 小号", suggested);
-            string? name = owner != null ? await dlg.ShowDialog<string>(owner) : null;
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                AppendLog("已取消建档（未输入账号名）");
-                return;
-            }
-            account = name.Trim();
-            if (settings.Data.Accounts.Contains(account, StringComparer.OrdinalIgnoreCase))
-            {
-                AppendLog($"账号「{account}」已存在于列表中，请先在列表选择后点击「建档」更新备份");
-                LoadAccounts();
-                return;
-            }
-            settings.Data.Accounts.Add(account);
-            settings.Save();
-            AppendLog($"已新建账号「{account}」，开始建档…");
-        }
-
-        try
-        {
-            // 建档必须由用户明确"哪个目录的哪份登录态"：客户端运行中时它可能正跑在某个
-            // 账号的独立目录里，而建档固定从默认目录复制——两者不是同一个账号时，
-            // 会把 A 的登录态写进 B 的档案（小蒋档案被小Y覆盖就是这么来的）。
-            // 因此运行中直接拒绝，让用户先关客户端、确认默认目录登录的是目标账号。
-            var client = BuildClient();
-            if (client != null && client.IsRunning())
-            {
-                AppendLog("建档已中止：Trae 客户端正在运行。请先完全退出 Trae（不是最小化），"
-                          + "确认默认目录登录的是目标账号，再点建档。"
-                          + "若客户端正跑在某个账号的独立目录里，直接在该窗口登录即可，无需再建档。");
-                return;
-            }
-
-            var liveRoot = settings.Data.RootDir;
-            if (!Directory.Exists(liveRoot))
-            {
-                AppendLog($"建档失败：客户端数据目录不存在（{liveRoot}）");
-                return;
-            }
-
-            // 关键前置校验：必须两把凭据键都齐全（usertag = 身份，icube.cloudide = 登录 token）。
-            // 之前只校验"有 storage.json"，结果把一份没登录完整的状态存成了小蒋档案，
-            // 切过去客户端显示未登录——这是坏档案的来源。
-            var liveAuth = AuthProbe.HasAuthCreds(AuthProbe.StoragePath(liveRoot));
-            if (liveAuth != true)
-            {
-                AppendLog(liveAuth == false
-                    ? $"建档已中止：当前 Trae 客户端未登录（缺少登录凭据）。请先在客户端登录「{account}」，确认界面已进入后再建档。"
-                    : $"建档已中止：读不到客户端登录凭据（文件可能被占用）。请关闭 Trae 后重试。");
-                return;
-            }
-
-            AppendLog($"开始建档：{account}（从当前登录态复制到独立目录，并重置设备指纹）…");
-            int count = await Task.Run(() => ProfileIsolation.CreateProfile(account, liveRoot));
-
-            // 建完再验一次档案本身：复制过程若丢文件，不能留下坏档案。
-            var profAuth = AuthProbe.HasAuthCreds(AuthProbe.StoragePath(ProfileIsolation.ProfileDir(account)));
-            if (profAuth != true)
-            {
-                try { ProfileIsolation.DeleteProfile(account); } catch { /* 清理失败不阻断提示 */ }
-                AppendLog($"建档失败：档案登录凭据不完整，已删除该坏档案。请重新登录「{account}」后再建档。");
-                LoadAccounts();
-                return;
-            }
-
-            var info = ProfileIsolation.GetInfo(account);
-            bool ok = ProfileIsolation.IsReady(account) && count > 0;
-            AppendLog($"建档完成：{count} 个文件，独立目录 {ProfileIsolation.ProfileDir(account)}，校验 {(ok ? "通过" : "未通过")}");
-            if (!ok) AppendLog("提示：当前客户端可能未登录；请先登录目标账号再建档");
-            LoadAccounts();
-            // 建档后自动选中新账号，用户可直接点「校验」复核，避免误报「无建档数据」（#34）
-            var created = Accounts.FirstOrDefault(a => string.Equals(a.Name, account, StringComparison.OrdinalIgnoreCase));
-            if (created != null) SelectedAccount = created;
-        }
-        catch (Exception ex) { AppendLog("建档失败：" + ex.Message); }
+        catch (Exception ex) { AppendLog("登录 / 建档失败：" + ex.Message); }
+        finally { IsSwitching = false; _switchGate.Release(); }
     }
 
     /// <summary>最近一次快照检查时间；10 分钟内不重复全量哈希（#33：原先每 30 秒全量跑，一晚 2880 轮）。</summary>
@@ -840,18 +645,18 @@ public partial class SwitchViewModel : ViewModelBase
     {
         try
         {
-            var settings = MainViewModel.SwitchSettings;
-            if (settings == null) return Task.CompletedTask;
+            var cfg = MainViewModel.AppConfig;
+            if (cfg == null) return Task.CompletedTask;
 
             bool changed = false;
-            foreach (var acc in settings.Data.Accounts)
+            foreach (var acc in cfg.Accounts)
             {
-                bool ready = ProfileIsolation.IsReady(acc);
-                if (_lastReadyState.TryGetValue(acc, out var prev))
+                bool ready = ProfileIsolation.IsReady(acc.Id);
+                if (_lastReadyState.TryGetValue(acc.Id, out var prev))
                 {
-                    if (prev != ready) { changed = true; _lastReadyState[acc] = ready; }
+                    if (prev != ready) { changed = true; _lastReadyState[acc.Id] = ready; }
                 }
-                else _lastReadyState[acc] = ready;
+                else _lastReadyState[acc.Id] = ready;
             }
             if (changed && !IsSwitching) LoadAccounts();
         }
@@ -863,8 +668,3 @@ public partial class SwitchViewModel : ViewModelBase
     private readonly Dictionary<string, bool> _lastReadyState = new(StringComparer.OrdinalIgnoreCase);
 
 }
-
-
-
-
-

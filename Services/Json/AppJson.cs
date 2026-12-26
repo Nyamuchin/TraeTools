@@ -14,7 +14,7 @@ namespace TraeTools.Services.Json;
 /// 反射版 <c>JsonSerializer.Serialize/Deserialize&lt;T&gt;(...)</c> 在 NativeAOT 下会整体失效
 /// （61 条 IL2026/IL3050 警告：需要运行时生成代码），因此这里统一改为**源生成**上下文：
 ///   · <see cref="AppJson"/>          —— 紧凑输出：API 请求体、usage_*.jsonl（一行一条，不能有换行）
-///   · <see cref="AppJsonIndented"/>  —— 缩进输出：config.json / switch\settings.json / vault\meta.json
+///   · <see cref="AppJsonIndented"/>  —— 缩进输出：config.json / switch\settings.json / profile-manifest.json
 /// 未注册的类型会在调用点直接抛错（fail-fast），而不是在 AOT 运行时静默丢字段。
 /// </summary>
 public static class AppJson
@@ -76,7 +76,6 @@ internal sealed partial class CompactJsonContext : JsonSerializerContext
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(AppConfig))]
 [JsonSerializable(typeof(AppSettingsData))]
-[JsonSerializable(typeof(VaultMeta))]
 [JsonSerializable(typeof(ProfileIsolation.ProfileManifest))]
 // DataPaths.Migrate 需要把合并后的 JsonObject 缩进写回（旧 config 合并路径）
 [JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]

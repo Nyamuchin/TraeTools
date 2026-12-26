@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using TraeCheckin;
 using TraeSwitch.Services;
 using TraeTools.Services;
+using TraeTools.Services.Accounts;
 using TraeTools.Services.Usage;
 
 namespace TraeTools.ViewModels;
@@ -32,7 +33,6 @@ public partial class MainViewModel : ViewModelBase
     public static TraeApiClient? CheckinApi;
     public static TraeUsageClient? UsageApi;
     public static SettingsStore? SwitchSettings;
-    public static VaultService? Vault;
     public static GitHubApiClient? GitHubApi;
     public static CheckinDatabase? CheckinDb;
 
@@ -80,17 +80,21 @@ public partial class MainViewModel : ViewModelBase
             SwitchSettings = null;
         }
 
+        // 一次性迁移：旧版账号切换的显示名列表 + 按名字命名的档案目录
+        // → 统一账号（AppConfig.Accounts）与按账号 Id 命名的档案目录。
         try
         {
-            if (SwitchSettings != null)
+            var migration = UnifiedAccountMigration.Migrate(AppConfig, SwitchSettings);
+            if (migration.Changed)
             {
-                var vaultRoot = TraeTools.Services.DataPaths.VaultDir;
-                Vault = new VaultService(SwitchSettings.Data.RootDir, vaultRoot);
+                AccountHelpers.AppLog("account", "",
+                    $"统一账号迁移：补建 {migration.AccountsCreated} 个账号，迁移 {migration.ProfilesMoved} 个切换档案，警告 {migration.Warnings} 条");
+                foreach (var message in migration.Messages) AccountHelpers.AppLog("account", "", message);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            Vault = null;
+            AccountHelpers.AppLog("account", "", "统一账号迁移失败：" + ex.Message);
         }
 
         try
@@ -237,6 +241,7 @@ public partial class MainViewModel : ViewModelBase
         {
             await vm._dashboard.RefreshAllAsync();
             vm._checkin.Reload();
+            vm._switch.Reload();
             vm._usage.InvalidateExpiryCache();   // 切换账号后强制重扫积分过期
             vm._usage.Reload();
             await vm._settings.RefreshAccountStatesAsync();
@@ -293,7 +298,7 @@ public partial class MainViewModel : ViewModelBase
         return (checkedAccs.Count, pending, interval);
     }
 
-    /// <summary>由 MainWindow 定时器定时调用：客户端已退出时静默刷新当前账号的 vault 备份（本次运行只刷一次）。</summary>
+    /// <summary>由 MainWindow 定时器定时调用：检查账号切换档案的登录完成状态。</summary>
     public Task RefreshSnapshotIfNeeded() => _switch.TryAutoRefreshSnapshotAsync();
 
     /// <summary>托盘「立即签到」：对当前账号执行一次签到（不弹窗，由调用方提示结果）。</summary>
@@ -370,6 +375,7 @@ public partial class MainViewModel : ViewModelBase
                 CurrentPageKey = "checkin";
                 break;
             case "switch":
+                _switch.Reload();   // 统一账号可能在「设置 → 账号管理」里增删过
                 CurrentPage = _switch;
                 CurrentPageKey = "switch";
                 break;

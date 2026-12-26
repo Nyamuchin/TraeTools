@@ -13,7 +13,7 @@ public interface IClientController
 /// 真实进程控制：按进程名结束全部实例并重新拉起客户端。
 /// 关闭采用三级策略（P1-2）：优雅 WM_CLOSE → 等待 → 进程树强杀 → 仍失败则抛错人工介入。
 /// 强杀是常态（参考项目实测 TRAE 切换基本都走到强杀），所以"残留 -wal/-shm 的清理"放在恢复侧
-/// （见 VaultService.RestoreEntrySet）；但能优雅关就优雅关，让客户端自己 checkpoint 落盘最多数据。
+/// （见 AuthProbe 的 WAL/SHM 清理说明）；但能优雅关就优雅关，让客户端自己 checkpoint 落盘最多数据。
 /// </summary>
 public sealed class ClientController : IClientController
 {

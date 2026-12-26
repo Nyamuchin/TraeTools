@@ -1,7 +1,10 @@
+using TraeSwitch.Services;
+
 namespace TraeCheckin;
 
 /// <summary>
-/// 账号存储辅助：激活账号、启用列表、增删账号与 DeviceId 兜底填充。
+/// 统一账号存储：每日签到与账号切换共用 AppConfig.Accounts。
+/// 包含激活账号、启用列表、增删账号与 DeviceId 兜底填充。
 /// 直接操作传入的 AppConfig（持久化由调用方负责，UI 层 Save）。
 /// </summary>
 public class AccountStore
@@ -47,7 +50,7 @@ public class AccountStore
         return acc;
     }
 
-    /// <summary>删除账号；删空后重置激活 Id。返回是否删除成功。</summary>
+    /// <summary>删除统一账号：同步清理该账号的切换独立数据目录；删空后重置激活 Id。返回是否删除成功。</summary>
     public bool Remove(string id)
     {
         int idx = _config.Accounts.FindIndex(a => a.Id == id);
@@ -61,6 +64,8 @@ public class AccountStore
         {
             _config.ActiveAccountId = _config.Accounts[0].Id;
         }
+        // 切换档案现在按统一账号 Id 存放；账号被删除后其登录态目录也不能留着成为孤儿。
+        try { ProfileIsolation.DeleteProfile(id); } catch { /* 清理失败不影响账号删除 */ }
         return true;
     }
 

@@ -30,12 +30,11 @@
             <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Grid.Column="0" Spacing="4">
                     <TextBlock Text="账号切换" Classes="page-title" />
-                    <TextBlock Text="守护式切换 · 零中断 · 多账号隔离" Classes="page-subtitle" />
+                    <TextBlock Text="与每日签到共用统一账号 · 独立数据目录 · 守护切换" Classes="page-subtitle" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
                     <Button Classes="btn" Content="刷新" Command="{Binding RefreshListCommand}" />
-                    <Button Classes="btn" Content="从签到账号导入" ToolTip.Tip="只导入账号名称，不复制凭证；导入后点「新建账号」逐个登录" Command="{Binding ImportFromCheckinAccountsCommand}" />
-                    <Button Classes="btn-primary" Content="新建账号" ToolTip.Tip="建一个独立数据目录并打开专用 Trae 窗口，在里面登录该账号" Command="{Binding NewAccountAndLoginCommand}" />
+                    <Button Classes="btn-primary" Content="登录 / 建档" ToolTip.Tip="为选中的统一账号建立独立数据目录并打开专用 Trae 窗口登录" Command="{Binding NewAccountAndLoginCommand}" />
                 </StackPanel>
             </Grid>
 
@@ -54,9 +53,9 @@
                                        FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ClientExePath}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="3">
-                            <TextBlock Text="数据目录" FontSize="11" Foreground="{DynamicResource TextSubBrush}" />
-                            <TextBlock Text="{Binding VaultPath}" FontSize="12" Foreground="{DynamicResource TextMainBrush}"
-                                       FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding VaultPath}" />
+                            <TextBlock Text="切换档案目录" FontSize="11" Foreground="{DynamicResource TextSubBrush}" />
+                            <TextBlock Text="{Binding ProfilesPath}" FontSize="12" Foreground="{DynamicResource TextMainBrush}"
+                                       FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ProfilesPath}" />
                         </StackPanel>
                     </Grid>
 
@@ -65,11 +64,11 @@
                         <Button Classes="btn" Content="选择客户端程序" FontSize="11" Padding="10,4" Command="{Binding BrowseClientExeCommand}" />
                         <Button Classes="btn" Content="重新探测" FontSize="11" Padding="10,4" Command="{Binding ReDetectClientExeCommand}" />
                         <Button Classes="btn" Content="打开客户端目录" FontSize="11" Padding="10,4" Command="{Binding OpenClientDirCommand}" />
-                        <Button Classes="btn" Content="打开数据目录" FontSize="11" Padding="10,4" Command="{Binding OpenDataDirCommand}" />
-                        <Button Classes="btn" Content="打开数据目录" FontSize="11" Padding="10,4" Command="{Binding OpenVaultDirCommand}" />
+                        <Button Classes="btn" Content="打开数据根目录" FontSize="11" Padding="10,4" Command="{Binding OpenDataDirCommand}" />
+                        <Button Classes="btn" Content="打开切换档案目录" FontSize="11" Padding="10,4" Command="{Binding OpenProfilesDirCommand}" />
                     </StackPanel>
 
-                    <TextBlock Text="自动探测失败或想指定其他版本时可手动选择客户端程序；数据目录存放 config.json、签到数据库与日志。"
+                    <TextBlock Text="自动探测失败或想指定其他版本时可手动选择客户端程序；统一账号存于 config.json，切换档案目录为每个账号保存独立登录态。"
                                FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
@@ -80,7 +79,7 @@
                 <Border Grid.Column="0" Classes="card" Margin="0,0,10,0">
                     <Grid RowDefinitions="Auto,*,Auto" MinHeight="340">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                            <TextBlock Grid.Column="0" Text="账号列表" Classes="card-title" />
+                            <TextBlock Grid.Column="0" Text="统一账号（与签到共用）" Classes="card-title" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding AccountCountText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
                                 <TextBlock Text="·" FontSize="11" Foreground="{DynamicResource TextSubBrush}" />
@@ -201,7 +200,6 @@
         </StackPanel>
     </ScrollViewer>
 </UserControl>
-
 
 
 

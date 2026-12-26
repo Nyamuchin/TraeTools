@@ -1,4 +1,4 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -39,14 +39,14 @@ TRAETOOLS 最终用户许可协议（EULA）
 
 3. 数据安全责任
    本软件会在您的本地设备上存储登录凭证（Token / 会话 Cookie）以及
-   账号登录态备份（vault 目录，等同账号凭证）。您有责任确保这些文件
+   账号登录态独立数据目录（等同账号凭证）。您有责任确保这些文件
    不被上传至公共网络、云盘或分享给任何第三方。
    因您未妥善保管本地数据导致的账号被盗、信息泄露或其他损失，作者不承担责任。
 
 4. 切换与登录态说明
-   账号冷切换依赖 vault 中保存的登录态字节。切换仅在本机完成，
+   账号冷切换依赖账号独立目录中保存的登录态。切换仅在本机完成，
    不涉及对 Trae 客户端程序代码的任何修改、注入或破解。
-   请您务必保管好 vault 目录，不要将其置于公共云盘或分享。
+   请您务必保管好 TraeTools 数据目录下的账号数据，不要将其置于公共云盘或分享。
 
 5. 平台关系声明
    本软件与 Trae 及其运营方无任何关联。
@@ -82,5 +82,4 @@ TRAETOOLS 最终用户许可协议（EULA）
         </Border>
     </Grid>
 </Window>
-
 

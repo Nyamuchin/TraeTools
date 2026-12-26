@@ -1,11 +1,17 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TraeTools.Services.Json;
 
 namespace TraeSwitch.Services;
 
 public sealed class AppSettingsData
 {
-    public List<string> Accounts { get; set; } = [];
+    /// <summary>
+    /// 旧版“切换账号名列表”，仅为升级迁移保留（JSON 中仍叫 <c>Accounts</c>）。
+    /// v2 起切换页直接使用 AppConfig.Accounts（统一账号），迁移成功后此列表会被清空。
+    /// </summary>
+    [JsonPropertyName("Accounts")]
+    public List<string> LegacyAccounts { get; set; } = [];
     public string RootDir { get; set; } = "";
     public string ClientExe { get; set; } = "";
     public string ProcessName { get; set; } = "";
@@ -15,7 +21,7 @@ public sealed class AppSettingsData
 }
 
 /// <summary>
-/// settings.json 读写；目录不存在自动创建。文件不存在时用默认值。
+/// 切换功能的 settings.json 读写；目录不存在自动创建。文件不存在时用默认值。
 /// 读取时执行一次"配置自愈"（P0-1 / P0-3）：仍指向旧版 TRAE SOLO CN 的路径与进程名、
 /// 已失效的 exe 路径、缺 state.vscdb 的固化旧指纹，都会被自动重探并落盘——
 /// 老用户升级后无需手动删除 settings.json，改了白名单也立即生效。

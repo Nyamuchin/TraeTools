@@ -81,7 +81,7 @@ public static class CarrierDefaults
     /// （强杀后最新登录写入可能只在 WAL 里）。旧的"扫描目录猜载体"实现漏掉整族 vscdb 文件，
     /// 且一旦被 EnsureFingerprint 固化就永不更新（切换失效的根因 2）。
     /// 这里改为**固定清单**、不再扫描猜测：不存在的条目由 Backup/OverwriteEntry 自动跳过，
-    /// 而条目本身必须保留——恢复前要按它删目标侧边车（见 VaultService.RestoreEntrySet）。
+    /// 而条目本身必须保留——快照/恢复前要按它清理目标侧的 WAL/SHM 边车文件。
     /// </summary>
     public static readonly string[] FingerprintWhitelist =
     [
@@ -123,7 +123,7 @@ public static class CarrierDefaults
 
     /// <summary>
     /// 把白名单相对路径拼成本机可用的文件系统路径。
-    /// 白名单以反斜杠作比较键（该形式已固化进 vault 与 settings.json，改不得），
+    /// 白名单以反斜杠作比较键（该形式已固化进旧版 settings.json，改不得），
     /// 但反斜杠在 macOS/Linux 上是合法文件名字符、不是分隔符：直接 Path.Combine
     /// 会拼出一个带字面反斜杠、永远不存在的路径，表现为「切换报成功但什么都没动」。
     /// 因此这里按两种分隔符拆开再按本机分隔符重组。

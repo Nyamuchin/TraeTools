@@ -45,7 +45,7 @@ Trae 多账号管理工具：每日签到、云端托管签到、账号切换、
 - **每日签到**：多账号管理，一键签到全部启用账号；可设时间自动签到
 - **云端签到**：一键部署到自己的 GitHub fork，由 Actions 定时运行，不用开机；运行时间可自定义
 - **失败告警**：过了签到时间 10 分钟仍有账号未签，自动推送告警（含逐账号状态与处理建议）
-- **账号切换**：一键冷切换 Trae 客户端登录态，失败自动回滚；每个账号的数据独立隔离（独立目录 + 独立设备指纹）
+- **账号切换**：与每日签到共用统一账号，一键冷切换 Trae 客户端登录态，失败自动恢复；每个账号的数据独立隔离（独立目录 + 独立设备指纹）
 - **用量统计**：按会话展示模型 / Token / 缓存命中 / 积分消耗，含积分快过期提醒与过期日志
 - **推送渠道**：飞书、钉钉、企业微信、Telegram、自定义 Webhook、邮件，另支持系统通知
 - **网络代理**：全局代理，可按账号覆盖，便于多账号分流降风控
@@ -63,18 +63,22 @@ Trae 多账号管理工具：每日签到、云端托管签到、账号切换、
 
 两端都只在本机可解：把配置目录拷到另一台电脑会解不开，表现为需重新登录（属预期）。
 
-### 账号切换的登录与签到密钥是什么关系？
+### 账号切换和每日签到是同一份账号吗？
 
-**两套独立凭据，互不通用**：
+**是同一份统一账号（`config.json` → `Accounts`），两套独立凭据**。账号列表、添加删除和激活状态在每日签到与账号切换页面共用；
+切换档案目录用不可变的账号 `Id` 关联（`switch/profiles/<账号Id>`），改名不会丢档案。详见
+[docs/account-model.md](docs/account-model.md)。
 
 - **签到密钥**：给「每日签到 / 云端签到」用的 Session/API 凭据，在签到页登录后保存，与客户端无关。
-- **账号切换**：管理的是 **Trae 客户端**（Trae CN）的登录态。切换 = 结束客户端进程 + 换到该账号的独立数据目录再启动（`--user-data-dir` 隔离，machineid 独立）。
+- **客户端切换登录态**：给账号切换用的 **Trae 客户端**（Trae CN）独立数据目录。切换 = 结束客户端进程 + 用该账号的 `--user-data-dir` 启动（machineid 独立）。
 
-新建或补全一个切换档案时，会弹出**独立登录窗口**（Windows 用 WebView2，macOS 用 WKWebView），在该窗口里用手机号验证码登录这个账号——**这个登录不读取、也不写入签到页的密钥**。所以：
+统一账号创建后，在「账号切换」页选中它并点**登录 / 建档**，程序会用该账号的独立数据目录启动 Trae 客户端；
+在那个窗口里登录后即可切换。**这个登录不读取、也不写入签到页的密钥**。所以：
 
 - 切换了客户端账号，签到照常用原密钥跑，不受影响
 - 签到页重新登录，也不会改变客户端切换档案里的登录态
-- 每个账号首次建档都需要在独立窗口里登一次（此后档案保存，切换免登录）
+- 每个账号首次建档登录一次即可，此后切换免登录
+- 删除统一账号会同时删除签到凭据和切换档案（签到/用量历史保留）；任一页面的增删都会同步到另一页
 
 ### 切换后工作区列表和聊天记录去哪了？
 
@@ -182,6 +186,7 @@ TraeTools --diagnose-selftest      # 云端失败原因归类
 TraeTools --switch-path-selftest   # 切换模块路径解析
 TraeTools --profile-selftest       # 账号独立目录：machineid 唯一 / aha 清空 / 启动参数
 TraeTools --keepalive-selftest     # 保活请求体字段与模型默认值
+TraeTools --unified-account-selftest # 统一账号：旧切换账号迁移 / 档案按 Id / 删除级联
 TraeTools --autostart-selftest     # 开机自启读写
 TraeTools --net-selftest           # TLS 信任链
 ```
@@ -213,7 +218,7 @@ Session 约 14 天过期。重新登录 Trae；云端还需再点一次「重新
 
 - 技术栈：Avalonia 12 / .NET 10 / CommunityToolkit.Mvvm / Sodium.Core
 - 登录宿主按平台各一个独立进程：Windows 用 WebView2（`TraeTools.LoginHost/`，C#），macOS 用 WKWebView（`macos-loginhost/`，Swift）。两者只通过「命令行参数 + `--out` 回写 JSON」与主程序通信
-- 目录：`ViewModels/` 页面逻辑 · `Services/` 网络与领域服务 · `Views/` 界面 · `Models/` 数据模型 · `installer/` Windows MSI 定义
+- 目录：`ViewModels/` 页面逻辑 · `Services/` 网络与领域服务 · `Services/Accounts/` 统一账号迁移 · `Views/` 界面 · `Models/` 数据模型 · `installer/` Windows MSI 定义
 - Windows 与 macOS 共用同一份代码、按 RID 编译，平台差异用 `OperatingSystem.IsWindows()` 分支
 - Linux：`Dockerfile` 多阶段构建 `headless` / `desktop` 两个目标，`docker-compose.yml` 供源码构建与通用部署，
   `docker-compose.fnos.yml` 供 fnOS 直接粘贴；`docker.yml` 自动构建并推送 GHCR

@@ -231,6 +231,7 @@ docker run -d --name traetools-web --restart unless-stopped \
   ```bash
   docker run --rm traetools:headless --crypto-selftest
   docker run --rm traetools:headless --headless-selftest
+  docker run --rm traetools:headless --unified-account-selftest
   docker run --rm traetools:headless --log-selftest
   docker run --rm traetools:headless --diagnose-selftest
   docker run --rm traetools:headless --switch-path-selftest

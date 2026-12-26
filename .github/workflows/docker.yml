@@ -28,6 +28,7 @@ jobs:
           docker run --rm traetools:headless --help > /dev/null
           docker run --rm traetools:headless --healthcheck
           docker run --rm traetools:headless --headless-selftest
+          docker run --rm traetools:headless --unified-account-selftest
           for t in --crypto-selftest --log-selftest --diagnose-selftest \
                    --switch-path-selftest --profile-selftest --keepalive-selftest; do
             docker run --rm traetools:headless "$t" | tail -1

@@ -146,7 +146,7 @@ public static class DataPaths
     /// <summary>账号切换配置（settings.json）。</summary>
     public static string SwitchDir => Path.Combine(Root, "switch");
 
-    /// <summary>登录态备份 vault（原 %LOCALAPPDATA%\TraeSwitch\vault）。</summary>
+    /// <summary>旧版按文件备份的登录态 vault（已不参与切换；保留旧数据及升级迁移）。</summary>
     public static string VaultDir => Path.Combine(Root, "vault");
 
     /// <summary>确保所有子目录存在（启动时调用一次）。</summary>

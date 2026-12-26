@@ -662,9 +662,9 @@ public partial class SettingsViewModel : ViewModelBase
         }
     }
 
-    /// <summary>删除当前选中账号（AccountStore.Remove 自动复位激活账号，不影响其它账号）。</summary>
+    /// <summary>删除当前选中统一账号（签到与切换共用；AccountStore.Remove 同步清理切换档案并复位激活账号）。</summary>
     [RelayCommand]
-    private void DeleteAccount()
+    private async Task DeleteAccount()
     {
         try
         {
@@ -673,6 +673,15 @@ public partial class SettingsViewModel : ViewModelBase
             {
                 PushStatus = "请先在上方列表选中要删除的账号";
                 return;
+            }
+            var owner = UiHost.MainWindow;
+            if (owner != null)
+            {
+                var dlg = new PromptWindow("删除统一账号",
+                    $"将从统一账号中删除「{SelectedAccount.Name}」（每日签到与账号切换共用此账号）。\n\n"
+                    + "该账号的签到凭据和切换独立数据目录会被一并清除；历史签到/用量记录保留。\n\n确定删除？",
+                    "删除账号", "取消");
+                if (!await dlg.ShowDialog<bool>(owner)) return;
             }
             var store = new TraeCheckin.AccountStore(cfg);
             if (!store.Remove(SelectedAccount.Id))
@@ -1000,7 +1009,6 @@ public partial class SettingsViewModel : ViewModelBase
         }
     }
 }
-
 
 
 
