@@ -30,10 +30,13 @@
 | 切换 | 账号切换 → 切换至此 | 用 Id 找目录；成功后把 `ActiveAccountId` 同步到统一账号 |
 | 删除 | 设置或账号切换页的删除 | `AccountStore.Remove` 移除 `TraeAccount` 并清理该 Id 的切换档案 |
 
+切换档案里的 `ModularData\ai-agent` 是指向 `switch/shared/ai-agent` 的 junction；删除档案时通过
+`SafeFileSystem.DeleteDirectoryTree` 先移除链接本身，再删其余文件，**不会进入或删除共享聊天数据**。
+
 ## 自检
 
 ```bash
 TraeTools --unified-account-selftest
 ```
 
-覆盖：旧 JSON 的 `Accounts` 读回 → 映射到已有签到账号 / 补建账号 → 档案迁移到 Id → 切换页读取同一 Id 列表并随增删刷新 → 删除账号级联清理档案 → 二次迁移幂等。
+覆盖：旧 JSON 的 `Accounts` 读回 → 映射到已有签到账号 / 补建账号 → 档案迁移到 Id → 切换页读取同一 Id 列表并随增删刷新 → 删除账号级联清理档案（含 junction 共享目录保护）→ 二次迁移幂等。

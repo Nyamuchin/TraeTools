@@ -831,7 +831,7 @@ public partial class SettingsViewModel : ViewModelBase
             // 删除整个数据根目录
             if (Directory.Exists(root))
             {
-                Directory.Delete(root, recursive: true);
+                SafeFileSystem.DeleteDirectoryTree(root);
             }
 
             // 删除 LocalAppData 下的缓存目录
@@ -839,7 +839,7 @@ public partial class SettingsViewModel : ViewModelBase
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraeTools");
             if (Directory.Exists(localRoot))
             {
-                try { Directory.Delete(localRoot, recursive: true); } catch { /* 忽略 */ }
+                try { SafeFileSystem.DeleteDirectoryTree(localRoot); } catch { /* 忽略 */ }
             }
 
             PushStatus = "重置完成，即将退出…";
@@ -1009,7 +1009,6 @@ public partial class SettingsViewModel : ViewModelBase
         }
     }
 }
-
 
 
 

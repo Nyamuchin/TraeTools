@@ -1,3 +1,4 @@
+using TraeTools.Services;
 using TraeTools.Services.Json;
 
 namespace TraeSwitch.Services;
@@ -125,7 +126,7 @@ public static class ProfileIsolation
         if (!Directory.Exists(liveRoot)) throw new DirectoryNotFoundException("客户端数据目录不存在：" + liveRoot);
 
         var dir = ProfileDir(accountId);
-        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        if (Directory.Exists(dir)) SafeFileSystem.DeleteDirectoryTree(dir);
         Directory.CreateDirectory(dir);
 
         int count = 0;
@@ -175,7 +176,7 @@ public static class ProfileIsolation
     public static void DeleteProfile(string accountId)
     {
         var dir = ProfileDir(accountId);
-        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        if (Directory.Exists(dir)) SafeFileSystem.DeleteDirectoryTree(dir);
     }
 
     /// <summary>账号 Id/显示名 → 安全的单级目录名。只做文件系统转义，不参与身份识别。</summary>

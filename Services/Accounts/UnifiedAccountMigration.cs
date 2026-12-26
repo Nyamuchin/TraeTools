@@ -206,6 +206,30 @@ public static class UnifiedAccountMigration
                 throw new Exception("新增统一账号后切换页未自动刷新");
             cfg.Accounts.Remove(extra);
 
+            // 真实切换档案里 ModularData\ai-agent 是指向共享聊天目录的 junction：
+            // 删除统一账号必须只移除链接本身，不能误删共享聊天数据，也不能卡在 Access denied。
+            var sharedTarget = Path.Combine(tmp, "shared-ai-agent");
+            Directory.CreateDirectory(sharedTarget);
+            var sharedKeep = Path.Combine(sharedTarget, "keep.txt");
+            File.WriteAllText(sharedKeep, "shared-chat-data");
+            var profileDir = ProfileIsolation.ProfileDir(legacyOnly.Id);
+            Directory.CreateDirectory(Path.Combine(profileDir, "ModularData"));
+            var link = Path.Combine(profileDir, "ModularData", "ai-agent");
+            if (OperatingSystem.IsWindows())
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                    $"/c mklink /J \"{link}\" \"{sharedTarget}\"")
+                { UseShellExecute = false, CreateNoWindow = true };
+                using var p = System.Diagnostics.Process.Start(psi) ?? throw new Exception("无法启动 mklink");
+                p.WaitForExit(5000);
+                if (p.ExitCode != 0) throw new Exception("自检创建 junction 失败");
+            }
+            else
+            {
+                Directory.CreateSymbolicLink(link, sharedTarget);
+            }
+            if (!Directory.Exists(link)) throw new Exception("自检 junction 未创建");
+
             var store = new AccountStore(cfg);
             if (!store.Remove(legacyOnly.Id))
                 throw new Exception("统一账号删除失败");
@@ -213,13 +237,15 @@ public static class UnifiedAccountMigration
                 throw new Exception("统一账号删除后仍在 AppConfig.Accounts 中");
             if (Directory.Exists(ProfileIsolation.ProfileDir(legacyOnly.Id)))
                 throw new Exception("删除统一账号未清理切换档案");
+            if (Directory.Exists(link)) throw new Exception("删除档案后 junction 未移除");
+            if (!File.Exists(sharedKeep)) throw new Exception("删除档案误伤了 junction 指向的共享聊天目录");
             if (cfg.ActiveAccountId != main.Id)
                 throw new Exception("删除非激活账号后激活账号被误改");
             switchVm.Reload();
             if (switchVm.Accounts.Count != 1 || switchVm.Accounts[0].Id != main.Id)
                 throw new Exception("删除统一账号后切换页仍显示旧账号");
 
-            Console.WriteLine("UNIFIED ACCOUNT SELFTEST: PASS (legacy JSON → unified accounts → id profiles → switch VM → cascade delete)");
+            Console.WriteLine("UNIFIED ACCOUNT SELFTEST: PASS (legacy JSON → unified accounts → id profiles → switch VM → junction-safe cascade delete)");
             return 0;
         }
         catch (Exception ex)
