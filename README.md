@@ -85,6 +85,28 @@ Trae 多账号管理工具：每日签到、云端托管签到、账号切换、
 
 ---
 
+## Docker（Linux）
+
+Linux 服务器可以直接用 Docker 跑：仓库自带 `Dockerfile` 与 `docker-compose.yml`，提供
+**无头自动签到**（`traetools-headless`，约 341 MB）和 **浏览器 noVNC 完整界面**
+（`traetools`，约 1.1 GB）两种模式，数据统一持久化到 `/data` 卷。
+
+```bash
+# 无头模式：导入会话后常驻自动签到
+docker compose --profile headless build traetools-headless
+docker compose --profile headless run --rm -T traetools-headless \
+  --import-session --account-name main < session.txt
+docker compose --profile headless up -d traetools-headless
+
+# 或者 Web 桌面：浏览器打开 http://localhost:6080/vnc.html?autoconnect=true&resize=scale
+docker compose up -d --build traetools
+```
+
+详细的凭证导入、数据备份、安全与限制见 [docs/docker.md](docs/docker.md)。
+Linux 上 `TRAETOOLS_DATA_DIR` 可覆盖数据目录；Docker 默认就是 `/data`。
+
+---
+
 ## 从源码运行
 
 需要 .NET 10 SDK。

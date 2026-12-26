@@ -1,0 +1,80 @@
+name: Docker
+
+# 每次 push / PR 都构建两个 Linux 镜像目标并做离线冒烟，防止 Dockerfile 悄悄坏掉。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-linux:
+    name: Linux Docker 镜像（amd64）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build headless image
+        run: docker build --target headless -t traetools:headless .
+
+      - name: Headless smoke tests
+        run: |
+          docker run --rm traetools:headless --help > /dev/null
+          docker run --rm traetools:headless --healthcheck
+          docker run --rm traetools:headless --headless-selftest
+          for t in --crypto-selftest --log-selftest --diagnose-selftest \
+                   --switch-path-selftest --profile-selftest --keepalive-selftest; do
+            docker run --rm traetools:headless "$t" | tail -1
+          done
+          # 常驻守护进程必须能在没有 X11/DISPLAY 的容器里启动、输出日志并响应 SIGTERM
+          docker run -d --name tt-headless-smoke traetools:headless
+          for i in $(seq 1 20); do
+            docker logs tt-headless-smoke 2>&1 | grep -q '无头守护进程已启动' && break
+            sleep 1
+          done
+          docker logs tt-headless-smoke 2>&1 | grep -q '无头守护进程已启动'
+          docker stop -t 10 tt-headless-smoke
+          docker logs tt-headless-smoke 2>&1 | grep -q '无头守护进程已停止'
+          docker rm tt-headless-smoke
+
+      - name: Build desktop image
+        run: docker build --target desktop -t traetools:desktop .
+
+      - name: Desktop noVNC smoke test
+        run: |
+          docker run -d --name tt-desktop-smoke -p 127.0.0.1:6080:6080 traetools:desktop
+          ready=0
+          for i in $(seq 1 60); do
+            if curl --max-time 2 -fsS http://127.0.0.1:6080/vnc.html > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            echo "noVNC 未在 60 秒内就绪"
+            docker logs tt-desktop-smoke
+            exit 1
+          fi
+          for i in $(seq 1 30); do
+            docker logs tt-desktop-smoke 2>&1 | grep -q 'app-mainwindow-assigned' && break
+            sleep 1
+          done
+          docker logs tt-desktop-smoke 2>&1 | grep -q 'app-mainwindow-assigned'
+          test "$(docker inspect -f '{{.State.Running}}' tt-desktop-smoke)" = "true"
+          docker ps --filter name=tt-desktop-smoke --format '{{.Status}}'
+
+      - name: Docker logs on failure
+        if: failure()
+        run: |
+          docker logs tt-desktop-smoke 2>&1 | tail -80 || true
+          docker logs tt-headless-smoke 2>&1 | tail -40 || true
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f tt-desktop-smoke tt-headless-smoke 2>/dev/null || true

@@ -1,0 +1,62 @@
+# 两种用法二选一（共用同一个 traetools-data 卷，不要同时启动）：
+#
+#   Web 桌面（noVNC）:  docker compose up -d --build traetools
+#   → http://localhost:6080/vnc.html?autoconnect=true&resize=scale
+#
+#   无头守护进程:       docker compose --profile headless up -d --build traetools-headless
+#
+# 首次导入账号（详见 docs/docker.md）：
+#   docker compose --profile headless run --rm -T traetools-headless --import-session --account-name main < session.txt
+#
+# 如改用宿主机 bind mount 挂载数据目录，请把目录 chown 给容器内用户 10001:10001。
+
+name: traetools
+
+services:
+  traetools:
+    build:
+      context: .
+      target: desktop
+    image: traetools:desktop
+    init: true
+    restart: unless-stopped
+    ports:
+      # 只绑定本机，避免把无认证的桌面暴露到公网；远程访问请加反向代理或改为 0.0.0.0（并设置 VNC 密码）。
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - traetools-data:/data
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      TRAETOOLS_DATA_DIR: /data
+      TRAETOOLS_SCREEN: ${TRAETOOLS_SCREEN:-1440x900x24}
+      # 可选：给 VNC/noVNC 加密码。留空则无密码（仅适合本机 localhost）。
+      TRAETOOLS_VNC_PASSWORD: ${TRAETOOLS_VNC_PASSWORD:-}
+    healthcheck:
+      test: ["CMD", "/app/TraeTools", "--healthcheck"]
+      interval: 60s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+
+  traetools-headless:
+    profiles: ["headless"]
+    build:
+      context: .
+      target: headless
+    image: traetools:headless
+    init: true
+    restart: unless-stopped
+    volumes:
+      - traetools-data:/data
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      TRAETOOLS_DATA_DIR: /data
+    healthcheck:
+      test: ["CMD", "/app/TraeTools", "--healthcheck"]
+      interval: 60s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  traetools-data:

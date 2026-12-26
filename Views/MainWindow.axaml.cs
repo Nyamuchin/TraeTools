@@ -173,6 +173,10 @@ public partial class MainWindow : Window
         if (_realExit) return;
 
         bool minimizeToTray = MainViewModel.AppConfig?.MinimizeToTray ?? true;
+        // 容器/noVNC 没有系统托盘可点，隐藏窗口等于从浏览器里“消失”。Docker 镜像用该环境变量
+        // 让关闭按钮回到普通确认退出流程（配置里的选项保持不变）。
+        if (Environment.GetEnvironmentVariable("TRAETOOLS_DISABLE_TRAY") == "1")
+            minimizeToTray = false;
         if (minimizeToTray)
         {
             e.Cancel = true;
@@ -207,6 +211,7 @@ public partial class MainWindow : Window
 
     private void BuildTray()
     {
+        if (Environment.GetEnvironmentVariable("TRAETOOLS_DISABLE_TRAY") == "1") return;
         try
         {
             using var stream = AssetLoader.Open(new Uri("avares://TraeTools/Assets/avalonia-logo.ico"));
@@ -269,9 +274,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async void OnOpenedEulaCheck()
     {
-        var flag = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "TraeTools", "eula_accepted");
+        var flag = DataPaths.EulaFlagPath;
         if (System.IO.File.Exists(flag)) return;
 
         var eula = new EulaWindow();

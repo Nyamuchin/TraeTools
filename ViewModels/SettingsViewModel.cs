@@ -755,9 +755,7 @@ public partial class SettingsViewModel : ViewModelBase
         // 清除本程序的 EULA 标记（MainWindow.OnOpenedEulaCheck 读同路径）
         try
         {
-            var flag = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "TraeTools", "eula_accepted");
+            var flag = DataPaths.EulaFlagPath;
             if (File.Exists(flag)) File.Delete(flag);
         }
         catch { /* 删除失败不阻塞退出 */ }
@@ -902,6 +900,11 @@ public partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private async Task CheckUpdate()
     {
+        if (!UpdaterService.IsSupported)
+        {
+            PushStatus = "Linux/Docker 版不支持应用内更新，请更新源码后重建镜像（docker compose build --pull && docker compose up -d）。";
+            return;
+        }
         // 联网检查/下载/安装进行中禁止再次触发，避免并发下载相同新版本
         if (UpdateChecking)
         {
@@ -997,9 +1000,6 @@ public partial class SettingsViewModel : ViewModelBase
         }
     }
 }
-
-
-
 
 
 

@@ -7,7 +7,7 @@ namespace TraeCheckin;
 
 /// <summary>
 /// 开机自启动。Windows 写注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Run；
-/// macOS 写 ~/Library/LaunchAgents 下的 plist。
+/// macOS 写 ~/Library/LaunchAgents 下的 plist。Linux（含 Docker）不支持，由容器 restart 策略常驻。
 /// </summary>
 internal static class AutoStartManager
 {
@@ -16,10 +16,14 @@ internal static class AutoStartManager
     private const string LaunchAgentLabel = "com.traetools.desktop";
 
     /// <summary>当前机制名称（仅用于界面文案）。</summary>
-    public static string MechanismName => OperatingSystem.IsWindows() ? "注册表 Run 项" : "LaunchAgent";
+    public static string MechanismName => OperatingSystem.IsWindows()
+        ? "注册表 Run 项"
+        : OperatingSystem.IsMacOS() ? "LaunchAgent" : "不支持（Linux/Docker）";
 
     /// <summary>配置落点：注册表键路径，或 LaunchAgent plist 的完整路径。</summary>
-    public static string ConfigLocation => OperatingSystem.IsWindows() ? RunKeyPath : LaunchAgentPath;
+    public static string ConfigLocation => OperatingSystem.IsWindows()
+        ? RunKeyPath
+        : OperatingSystem.IsMacOS() ? LaunchAgentPath : "";
 
     /// <summary>是否已注册开机自启动。</summary>
     public static bool IsEnabled()
@@ -31,6 +35,7 @@ internal static class AutoStartManager
                 using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
                 return key?.GetValue(ValueName) != null;
             }
+            if (!OperatingSystem.IsMacOS()) return false;
             return File.Exists(LaunchAgentPath);
         }
         catch { return false; }
@@ -44,7 +49,10 @@ internal static class AutoStartManager
     {
         try
         {
-            return OperatingSystem.IsWindows() ? SetWindows(enabled) : SetMac(enabled);
+            if (OperatingSystem.IsWindows()) return SetWindows(enabled);
+            if (OperatingSystem.IsMacOS()) return SetMac(enabled);
+            // Linux / Docker 没有可用的桌面登录会话，不伪造一个不会生效的开关。
+            return enabled ? "Linux/Docker 不支持开机自启，请用容器的 restart 策略保持运行。" : null;
         }
         catch (Exception ex)
         {

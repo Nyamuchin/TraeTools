@@ -19,6 +19,9 @@ Thumbs.db
 
 # Publish output
 publish/
+# Docker bind mount data (contains credentials)
+data/
+.env
 # ZCode local tool config
 .zcode/
 

@@ -3,15 +3,26 @@ using System.IO;
 namespace TraeTools.Services;
 
 /// <summary>
-/// 统一数据根目录：Windows = %APPDATA%\TraeTools；macOS = ~/Library/Application Support/TraeTools。
+/// 统一数据根目录：Windows = %APPDATA%\TraeTools；macOS = ~/Library/Application Support/TraeTools；
+/// Linux = $XDG_CONFIG_HOME/TraeTools（未设置时 ~/.config/TraeTools）。
+/// 可用 <see cref="DataDirEnvVar"/> 覆盖（Docker / 便携部署用，例如挂载到 /data）。
 /// 收敛历史遗留的 TraeCheckin / TraeSwitch 三个目录。
 /// WebView 缓存与抓包输出保持在 %LOCALAPPDATA%\TraeTools（缓存不进 APPDATA）。
 /// 启动时调用 Migrate() 把旧目录数据自动搬入新位置（幂等、失败不阻塞）。
 /// </summary>
 public static class DataPaths
 {
+    /// <summary>显式指定数据根目录的环境变量。设置后优先于一切平台默认路径。</summary>
+    public const string DataDirEnvVar = "TRAETOOLS_DATA_DIR";
+
+    /// <summary>是否使用了显式数据目录覆盖（容器/自定义部署）。</summary>
+    public static bool IsCustomRoot =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataDirEnvVar));
+
     /// <summary>
-    /// 根目录：Windows = %APPDATA%\TraeTools；macOS = ~/Library/Application Support/TraeTools。
+    /// 根目录：Windows = %APPDATA%\TraeTools；macOS = ~/Library/Application Support/TraeTools；
+    /// Linux = $XDG_CONFIG_HOME/TraeTools（默认 ~/.config/TraeTools）。
+    /// 环境变量 TRAETOOLS_DATA_DIR 非空时优先。
     /// .NET 在 macOS 上把 SpecialFolder.ApplicationData 映射到 ~/.config，直接用它得到的
     /// 路径不符合 mac 惯例（卸载残留难找、Time Machine 备份遗漏），所以 mac 显式走惯例路径。
     /// 两种芯片（Intel / Apple Silicon）的用户目录布局一致，同一条实现通吃，无需按架构分派。
@@ -22,12 +33,32 @@ public static class DataPaths
     {
         get
         {
+            var custom = Environment.GetEnvironmentVariable(DataDirEnvVar);
+            if (!string.IsNullOrWhiteSpace(custom))
+                return Path.GetFullPath(custom.Trim());
+
             if (OperatingSystem.IsWindows())
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TraeTools");
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                                    "Library", "Application Support", "TraeTools");
-            MigrateMacLegacyRoot(root);
-            return root;
+
+            if (OperatingSystem.IsMacOS())
+            {
+                var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                                        "Library", "Application Support", "TraeTools");
+                MigrateMacLegacyRoot(root);
+                return root;
+            }
+
+            // Linux：遵循 XDG。不能直接用 SpecialFolder.ApplicationData：
+            // 它在 Linux 上会校验目录是否存在，最小容器里 ~/.config 尚未创建时会返回空串，
+            // Path.Combine 得到相对路径 "TraeTools"，会撞到 /app/TraeTools 这个可执行文件。
+            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            if (!string.IsNullOrWhiteSpace(xdg) && Path.IsPathFullyQualified(xdg))
+                return Path.Combine(xdg.Trim(), "TraeTools");
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(home)) home = Environment.GetEnvironmentVariable("HOME") ?? "";
+            if (!string.IsNullOrWhiteSpace(home))
+                return Path.Combine(home, ".config", "TraeTools");
+            return Path.Combine(Path.GetTempPath(), "TraeTools");
         }
     }
 
@@ -75,6 +106,14 @@ public static class DataPaths
 
     /// <summary>签到配置 config.json。</summary>
     public static string ConfigPath => Path.Combine(Root, "config.json");
+
+    /// <summary>
+    /// 用户协议同意标记。Windows / Linux 放在统一数据根目录下；
+    /// macOS 沿用历史位置（~/.config/TraeTools），避免升级后重复弹协议。
+    /// </summary>
+    public static string EulaFlagPath => OperatingSystem.IsMacOS()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TraeTools", "eula_accepted")
+        : Path.Combine(Root, "eula_accepted");
 
     /// <summary>
     /// 数据目录：%APPDATA%\TraeTools\data
@@ -139,6 +178,8 @@ public static class DataPaths
         try
         {
             EnsureDirectories();
+            // 自定义数据目录（如 Docker 卷）没有历史遗留；Linux 也从未有过旧版目录。
+            if (IsCustomRoot || (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())) return;
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 

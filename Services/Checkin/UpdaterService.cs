@@ -22,6 +22,9 @@ namespace TraeTools.Services;
 /// </summary>
 public static class UpdaterService
 {
+    /// <summary>当前平台是否支持应用内更新。Linux/Docker 只能更新镜像。</summary>
+    public static bool IsSupported => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
     // 二开仓库：应用内更新从此处（fork）的 Releases 拉取，不再指向原作者仓库
     public const string Repo = "YYY2579/TraeTools";
 
@@ -41,8 +44,11 @@ public static class UpdaterService
             : "TraeTools-macos-x64.dmg";
 
     /// <summary>当前平台应当下载的整包资源名。</summary>
-    public static string CurrentPackageAssetName =>
-        OperatingSystem.IsWindows() ? PackageAssetName : MacPackageAssetName;
+    public static string CurrentPackageAssetName => OperatingSystem.IsWindows()
+        ? PackageAssetName
+        : OperatingSystem.IsMacOS()
+            ? MacPackageAssetName
+            : throw new PlatformNotSupportedException("Linux/Docker 版不支持应用内更新，请更新镜像。");
 
     /// <summary>
     /// 从 macOS 主程序路径取出外层 .app bundle 路径；不是 bundle 内布局则返回 null。
@@ -112,6 +118,7 @@ public static class UpdaterService
     /// <summary>远程 release 中发现比本地更新的版本时返回其信息；否则返回 null。</summary>
     public static async Task<ReleaseInfo?> GetNewerAsync(CancellationToken ct = default, bool useCache = true)
     {
+        if (!IsSupported) throw new PlatformNotSupportedException("Linux/Docker 版不支持应用内更新，请更新镜像。");
         // 自动检查 + 1 小时内刚查过 → 不联网，沿用"已是最新"结论
         if (useCache && IsCacheFresh()) return null;
         try
@@ -280,7 +287,8 @@ public static class UpdaterService
     /// </summary>
     public static string PreparePackage(string packagePath, string targetDir)
     {
-        if (!OperatingSystem.IsWindows()) return PrepareMacPackage(packagePath);
+        if (OperatingSystem.IsMacOS()) return PrepareMacPackage(packagePath);
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Linux/Docker 版不支持应用内更新。");
 
         var staging = Path.Combine(targetDir, ".~update");
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
@@ -381,11 +389,12 @@ public static class UpdaterService
     /// </summary>
     public static void ApplyInBackground(string stagingDir, string targetDir)
     {
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsMacOS())
         {
             ApplyMacInBackground(stagingDir, targetDir);
             return;
         }
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Linux/Docker 版不支持应用内更新。");
 
         var ps1 = Path.Combine(Path.GetTempPath(), $"apply_update_{Guid.NewGuid():N}.ps1");
         var body = $@"

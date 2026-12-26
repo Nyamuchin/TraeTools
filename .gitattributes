@@ -1,0 +1,5 @@
+# These files are copied into Linux containers; force LF even on Windows checkouts
+# (CRLF makes a #!/bin/sh shebang fail with "no such file or directory").
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+docker/*.sh text eol=lf

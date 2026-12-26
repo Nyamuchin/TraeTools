@@ -70,6 +70,17 @@ sealed class Program
             Environment.Exit(RunProfileSelftest());
             return;
         }
+        if (Array.Exists(args, a => a == "--headless-selftest"))
+        {
+            Environment.Exit(TraeTools.Services.HeadlessRunner.RunSelftest());
+            return;
+        }
+        // 无头命令（Docker/Linux 服务器用）：不初始化 Avalonia，不依赖 X11。
+        if (TraeTools.Services.HeadlessRunner.IsHeadlessCommand(args))
+        {
+            Environment.ExitCode = TraeTools.Services.HeadlessRunner.RunAsync(args).GetAwaiter().GetResult();
+            return;
+        }
 
         // CI 冒烟需要知道启动到底走到哪一步：Rosetta 转译下 /usr/bin/sample 的栈回溯是坏的，
         // 只能靠程序自己打点。stderr 会并进 app.log。
@@ -240,6 +251,11 @@ sealed class Program
     /// </summary>
     private static int RunAutoStartSelftest()
     {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
+        {
+            Console.WriteLine("AUTOSTART SELFTEST: SKIP (Linux/Docker 不支持开机自启)");
+            return 0;
+        }
         Console.Error.WriteLine($"[autostart] mechanism: {TraeCheckin.AutoStartManager.MechanismName}");
         var before = TraeCheckin.AutoStartManager.IsEnabled();
 
@@ -524,7 +540,7 @@ sealed class Program
     /// </summary>
     private static int RunUpdateSwapSelftest()
     {
-        if (OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsMacOS())
         {
             Console.Error.WriteLine("[swap] 非 macOS，跳过");
             Console.WriteLine("UPDATE SWAP SELFTEST: PASS");
