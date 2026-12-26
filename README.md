@@ -90,8 +90,14 @@ Trae 多账号管理工具：每日签到、云端托管签到、账号切换、
 Linux 服务器可以直接用 Docker 跑：仓库自带 `Dockerfile` 与 `docker-compose.yml`，提供
 **无头自动签到**（`traetools-headless`，约 341 MB）和 **浏览器 noVNC 完整界面**
 （`traetools`，约 1.1 GB）两种模式，数据统一持久化到 `/data` 卷。
+GitHub Actions 已发布公开的预构建镜像（`linux/amd64`）：`ghcr.io/nyamuchin/traetools:headless`、
+`ghcr.io/nyamuchin/traetools:desktop`（`latest` 指向 desktop）。fnOS 的 Docker → Compose 可直接粘贴
+[docker-compose.fnos.yml](docker-compose.fnos.yml)，无需在 NAS 上构建。
 
 ```bash
+# 方式 A：直接拉取 GHCR 预构建镜像
+docker pull ghcr.io/nyamuchin/traetools:headless
+
 # 无头模式：导入会话后常驻自动签到
 docker compose --profile headless build traetools-headless
 docker compose --profile headless run --rm -T traetools-headless \

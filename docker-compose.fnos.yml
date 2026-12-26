@@ -1,0 +1,30 @@
+# fnOS Docker → Compose → 新增项目 可直接粘贴本文件（无需源码、无需构建）。
+# 默认是无头自动签到版；首次启动前用终端导入登录凭证：
+#   docker compose -f docker-compose.fnos.yml run --rm -T traetools \
+#     --import-session --account-name main < session.txt
+#   docker compose -f docker-compose.fnos.yml up -d
+#
+# 想用浏览器里的完整桌面（noVNC）：把 image 改成
+#   ghcr.io/nyamuchin/traetools:desktop
+# 并取消下面 ports 的注释；局域网访问请同时设置 TRAETOOLS_VNC_PASSWORD。
+services:
+  traetools:
+    image: ghcr.io/nyamuchin/traetools:headless
+    container_name: traetools
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      TRAETOOLS_DATA_DIR: /data
+    volumes:
+      - traetools-data:/data
+    # ports:
+    #   - "6080:6080"
+    healthcheck:
+      test: ["CMD", "/app/TraeTools", "--healthcheck"]
+      interval: 60s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+volumes:
+  traetools-data:

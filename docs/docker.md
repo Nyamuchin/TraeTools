@@ -10,14 +10,50 @@
 两个目标都基于 Ubuntu 24.04 的 .NET 10 运行时，进程以非 root 用户 `10001:10001` 运行。
 
 > 已验证：镜像构建、无头守护进程启动、离线自检（配置加密往返 / 数据目录 / ViewModel / 历史链路）
-> 与 noVNC 桌面界面启动。没有用真实账号在容器内做线上签到。账号切换依赖本机安装的 TRAE 客户端，
-> Windows WebView2 / macOS WKWebView 登录宿主在 Linux 上也不存在（详见文末「限制」）。
+> 与 noVNC 桌面界面启动；并在一台 fnOS 1.2.1202 虚拟机（KVM，x86_64）里用 `docker compose`
+> 构建了两个目标、跑过自检与 noVNC 启动。没有用真实账号在容器内做线上签到。账号切换依赖本机安装的
+> TRAE 客户端，Windows WebView2 / macOS WKWebView 登录宿主在 Linux 上也不存在（详见文末「限制」）。
+
+---
+
+## 零、预构建镜像（fnOS 直接用）
+
+GitHub Actions 每次推送 `main` 都会构建并发布到 GitHub Container Registry（公开，可匿名拉取，`linux/amd64`）：
+
+| 镜像 | 说明 |
+|---|---|
+| `ghcr.io/nyamuchin/traetools:headless` | 无头自动签到（`:headless-1.6.3` 为固定版本） |
+| `ghcr.io/nyamuchin/traetools:desktop` / `:latest` | noVNC 完整桌面（`:desktop-1.6.3` 为固定版本） |
+
+fnOS（Docker → Compose → 新增项目）可以直接粘贴 [docker-compose.fnos.yml](../docker-compose.fnos.yml)：
+它只引用 `ghcr.io/nyamuchin/traetools:headless` 和一个命名卷，不需要在 NAS 上编译源码。
+创建项目后，在项目目录的终端里导入一次凭证并启动：
+
+```bash
+docker compose stop traetools
+docker compose run --rm -T traetools --import-session --account-name main < session.txt
+docker compose up -d traetools
+docker compose logs -f traetools
+```
+
+要从局域网其他电脑打开 Web 桌面：编辑该 compose，把 `image:` 改成
+`ghcr.io/nyamuchin/traetools:desktop`，取消 `ports` 的 `"6080:6080"` 注释，并在
+`environment` 里加 `TRAETOOLS_VNC_PASSWORD: '你的密码'`。然后浏览器访问
+`http://NAS_IP:6080/vnc.html?autoconnect=true&resize=scale`。
+
+也可以在任意 x86_64 Linux 上直接用 docker/compose 拉取同名镜像：
+
+```bash
+docker pull ghcr.io/nyamuchin/traetools:headless
+```
 
 ---
 
 ## 一、无头模式（推荐，服务器常驻）
 
 ### 1. 构建并导入账号
+
+> 有 GHCR 预构建镜像时可以直接 `docker compose pull`，不需要本地 `build`；下面保留从源码构建的流程。
 
 先在宿主机浏览器登录 `trae.cn`，从开发者工具里复制以下任意一种凭证：
 
@@ -185,6 +221,7 @@ docker run -d --name traetools-web --restart unless-stopped \
 
 - `Dockerfile` 是多阶段构建：`build`（.NET 10 SDK）→ `headless`（本体）→ `desktop`（加 Xvfb + x11vnc + noVNC + openbox + 中文字体）；
 - 默认构建最终 `desktop` 目标；Compose 的 headless 服务用 `target: headless`；
+- `.github/workflows/docker.yml` 在 `main` 上构建+冒烟后推送五个 GHCR tag（`headless`、`headless-<版本>`、`desktop`、`desktop-<版本>`、`latest`）；
 - 构建参数 `TARGETARCH` 自动映射：`amd64→linux-x64`、`arm64→linux-arm64`
   （arm64 需用 BuildKit / `docker buildx` 构建，本仓库在 amd64 上做过实际构建与冒烟）；
 - Linux 版禁用了应用内更新与开机自启：前者用重建/拉取镜像代替，后者用 Docker 的
