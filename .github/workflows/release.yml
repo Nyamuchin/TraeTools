@@ -96,7 +96,11 @@ jobs:
   # ---------- macOS：TraeBar（Swift/AppKit 菜单栏版，源码在 macos 分支）双架构 dmg ----------
   macos:
     name: macOS 包（Intel + Apple Silicon）
-    runs-on: macos-latest
+    # 用 Intel 标签而不是 macos-latest：后者现在指向 macOS 26 ARM64 池，容量长期不足，
+    # job 排队约 15 分钟就被 GitHub 取消（annotation: "The job was not acquired by Runner"，
+    # steps=0），红叉但一个 step 都没跑过，看起来像编译失败。Intel 池能稳定拿到 runner。
+    # 这个 job 只编译 + 打包，不执行产物，Swift 在 x64 上交叉编译 arm64 是标准用法。
+    runs-on: macos-15-intel
     steps:
       - name: Checkout (tag ref)
         uses: actions/checkout@v4
@@ -134,7 +138,8 @@ jobs:
   # 与上面的 macos job（Swift 菜单栏版 TraeBar）是两条独立产品线，同时发布。
   macos-desktop:
     name: macOS 完整版包（Intel + Apple Silicon）
-    runs-on: macos-latest
+    # 同 macos job：macos-latest 指向的 ARM64 池抢不到 runner，改用 Intel 池交叉编译。
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
@@ -178,7 +183,11 @@ jobs:
       # 发版只跑确定性契约检查（宿主协议 / 加密往返 / 自启 plist）。
       # GUI 冒烟留给分支探路构建：它依赖窗口服务器时序、Rosetta 冷启动耗时，
       # 用它卡发版会把可恢复的偶发抖动变成发不出去。
+      #
+      # 只在 x64 这一格执行：验收脚本会真的跑包内二进制，Intel runner 跑不了 arm64 产物。
+      # arm64 仍由「交叉编译成功 + 打包成功」把关，运行期验收留给用户侧。
       - name: Verify artifacts
+        if: matrix.arch == 'x86_64'
         run: bash .github/verify_macos_artifacts.sh ./TraeTools.app/Contents/MacOS
 
       - name: Upload macOS desktop package

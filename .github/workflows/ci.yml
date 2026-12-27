@@ -83,13 +83,16 @@ jobs:
   # macOS 桌面版（Avalonia，本仓库代码）编译校验。
   # 之前只有 release 才编它，mac 编不过要等发版才发现；这里加一道 PR 级门禁。
   #
-  # 两个架构在同一个 job 里串行编译，故意不用 matrix：GitHub 的 macOS runner 长期紧张，
-  # matrix 会让每次 push 同时抢 2 个（加上下面 TraeBar 那个 job 共 3 个），排队约 15 分钟
-  # 抢不到就被取消（annotation: "The job was not acquired by Runner of type hosted"），
-  # steps 为 0，看起来像编译失败。串行只占 1 个 runner，代价只是总时长翻倍（单次约 40 秒）。
+  # 关键：排 Intel 标签 macos-15-intel，不用 macos-latest。
+  # macos-latest 现在指向 macOS 26 ARM64 池，长期容量不足：job 排队约 15 分钟后被
+  # GitHub 取消（annotation: "The job was not acquired by Runner of type hosted even after
+  # multiple attempts"，steps=0），红叉但一个 step 都没跑过，看起来像编译失败。
+  # Intel 池能稳定拿到 runner。两个 RID 也合并进这一个 job，不再用 matrix 抢两份。
+  # 代价：arm64 产物在 x64 机器上只能交叉编译、不能执行，所以自检跑原生 osx-x64；
+  # arm64 的可执行验收留在 Release 的 arm64 那一格（那边必须真跑二进制）。
   macos-desktop:
     name: macOS 桌面版编译校验
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -99,30 +102,33 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Build (osx-arm64)
-        run: dotnet build TraeTools.csproj -c Release -r osx-arm64 --self-contained true
-
-      # 只在原生架构上执行自检：runner 是 Apple Silicon，跑 osx-x64 产物需要 Rosetta，
-      # 失败原因是「无法执行」而不是代码问题。这个 job 的目的是「能不能编」，x64 编过即可。
-      # 自检放在 x64 编译之前：arm64 的产物与 x64 输出到不同 RID 子目录，互不覆盖，
-      # 先跑自检可以在这之后单独看到功能性问题，而不是被后面的编译错误盖住。
-      - name: Headless self-tests (osx-arm64, native)
-        run: |
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --crypto-selftest
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --log-selftest
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --diagnose-selftest
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --switch-path-selftest
-          # 账号独立目录与保活是跨平台代码，必须在 macOS 上也跑一遍：
-          # 它们只依赖文件系统与 HttpClient，没有 Windows 专有 API。
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --profile-selftest
-          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --keepalive-selftest
-
       - name: Build (osx-x64)
         run: dotnet build TraeTools.csproj -c Release -r osx-x64 --self-contained true
 
+      # 两个 RID 输出到不同子目录（bin/Release/net10.0/osx-<rid>/），互不覆盖。
+      # 只在原生架构上执行自检：runner 是 x64，跑 arm64 产物会直接「无法执行」，
+      # 那不是代码问题。账号独立目录与保活是跨平台代码，必须在 macOS 上也跑一遍：
+      # 它们只依赖文件系统与 HttpClient，没有 Windows 专有 API。
+      - name: Headless self-tests (osx-x64, native)
+        run: |
+          APP=bin/Release/net10.0/osx-x64/TraeTools.dll
+          dotnet "$APP" --crypto-selftest
+          dotnet "$APP" --log-selftest
+          dotnet "$APP" --diagnose-selftest
+          dotnet "$APP" --switch-path-selftest
+          dotnet "$APP" --profile-selftest
+          dotnet "$APP" --keepalive-selftest
+
+      # .NET 交叉发布不需要目标硬件：x64 runner 上出 arm64 产物只做 IL/资源编译，
+      # 原生库由 NuGet 的 runtime pack 带出。
+      - name: Build (osx-arm64, cross-compiled)
+        run: dotnet build TraeTools.csproj -c Release -r osx-arm64 --self-contained true
+
   macos:
     name: macOS 包（Intel + Apple Silicon）
-    runs-on: macos-latest
+    # 同上：Intel 池才抢得到 runner。这个 job 只编译 + 打包，不执行产物，
+    # Swift 在 x64 上交叉编译 arm64 是标准用法。
+    runs-on: macos-15-intel
     steps:
       - name: Checkout (main)
         uses: actions/checkout@v4
