@@ -10,6 +10,13 @@ on:
 permissions:
   contents: read
 
+# 同一 ref（分支 / pull request）只保留最新一次排队，旧 run 立刻取消。
+# 不加这个，快速连推几次会各自排队抢同一个 macOS runner 队列，越堆越久，
+# 最后集体因「排队超时抢不到 runner」被取消——CI 红叉但一个 step 都没跑过。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     name: Windows x64 包
@@ -75,13 +82,14 @@ jobs:
 
   # macOS 桌面版（Avalonia，本仓库代码）编译校验。
   # 之前只有 release 才编它，mac 编不过要等发版才发现；这里加一道 PR 级门禁。
+  #
+  # 两个架构在同一个 job 里串行编译，故意不用 matrix：GitHub 的 macOS runner 长期紧张，
+  # matrix 会让每次 push 同时抢 2 个（加上下面 TraeBar 那个 job 共 3 个），排队约 15 分钟
+  # 抢不到就被取消（annotation: "The job was not acquired by Runner of type hosted"），
+  # steps 为 0，看起来像编译失败。串行只占 1 个 runner，代价只是总时长翻倍（单次约 40 秒）。
   macos-desktop:
     name: macOS 桌面版编译校验
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        rid: [osx-arm64, osx-x64]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -91,22 +99,26 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Build (${{ matrix.rid }})
-        run: dotnet build TraeTools.csproj -c Release -r ${{ matrix.rid }} --self-contained true
+      - name: Build (osx-arm64)
+        run: dotnet build TraeTools.csproj -c Release -r osx-arm64 --self-contained true
 
       # 只在原生架构上执行自检：runner 是 Apple Silicon，跑 osx-x64 产物需要 Rosetta，
       # 失败原因是「无法执行」而不是代码问题。这个 job 的目的是「能不能编」，x64 编过即可。
-      - name: Headless self-tests
-        if: matrix.rid == 'osx-arm64'
+      # 自检放在 x64 编译之前：arm64 的产物与 x64 输出到不同 RID 子目录，互不覆盖，
+      # 先跑自检可以在这之后单独看到功能性问题，而不是被后面的编译错误盖住。
+      - name: Headless self-tests (osx-arm64, native)
         run: |
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --crypto-selftest
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --log-selftest
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --diagnose-selftest
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --switch-path-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --crypto-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --log-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --diagnose-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --switch-path-selftest
           # 账号独立目录与保活是跨平台代码，必须在 macOS 上也跑一遍：
           # 它们只依赖文件系统与 HttpClient，没有 Windows 专有 API。
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --profile-selftest
-          dotnet bin/Release/net10.0/${{ matrix.rid }}/TraeTools.dll --keepalive-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --profile-selftest
+          dotnet bin/Release/net10.0/osx-arm64/TraeTools.dll --keepalive-selftest
+
+      - name: Build (osx-x64)
+        run: dotnet build TraeTools.csproj -c Release -r osx-x64 --self-contained true
 
   macos:
     name: macOS 包（Intel + Apple Silicon）
